@@ -270,4 +270,12 @@ describe('shareBaseUrl', () => {
   it('points a file:// copy at the public app', () => {
     expect(shareBaseUrl('file:///home/me/oraplanviz.html').href).toBe(PUBLIC_APP_URL);
   });
+
+  it('points a copy embedded under an app scheme at the public app', () => {
+    expect(shareBaseUrl('mtkprof://planviz/#gz=abc').href).toBe(PUBLIC_APP_URL);
+  });
+
+  it('keeps a local or self-hosted http page', () => {
+    expect(shareBaseUrl('http://127.0.0.1:8080/planviz/').href).toBe('http://127.0.0.1:8080/planviz/');
+  });
 });

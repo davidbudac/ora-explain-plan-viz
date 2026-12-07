@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
+import { dropRemoteFonts } from './vite.offline'
 
 function normalizeBasePath(value?: string): string {
   if (!value || value.trim() === '') {
@@ -53,15 +54,18 @@ function serviceWorkerBuildId(): Plugin {
 const port = process.env.PORT ? Number(process.env.PORT) : undefined
 
 // `vite build --mode single`: one self-contained index.html for release
-// downloads. Drops what only makes sense on a hosted origin (service worker,
-// manifest) and inlines the icon.
+// downloads and apps that embed it. Drops what only makes sense on a hosted
+// origin (service worker, manifest), inlines the icon and loads nothing from
+// the network (no Google Fonts: see vite.offline.ts).
 function singleFileHtml(): Plugin {
   const icon = readFileSync('public/icon.svg', 'utf8')
   return {
     name: 'single-file-html',
     apply: 'build',
+    enforce: 'pre',
+    transform: (code, id) => (/\.css(?:$|\?)/.test(id) ? dropRemoteFonts(code) : null),
     transformIndexHtml: (html) =>
-      html
+      dropRemoteFonts(html)
         .replace(/\s*<link rel="(apple-touch-icon|manifest)"[^>]*>/g, '')
         .replace('href="/icon.svg"', `href="data:image/svg+xml,${encodeURIComponent(icon)}"`),
   }

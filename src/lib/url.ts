@@ -297,13 +297,15 @@ export type ShareResult = {
 export const PUBLIC_APP_URL = 'https://davidbudac.github.io/ora-explain-plan-viz/';
 
 /**
- * Base for a share link: the current page, or the public app when this is the
- * single-file release opened from disk (a `file://` link means nothing to the
- * recipient). The plan rides in the hash, which never reaches the server.
+ * Base for a share link: the current page, or the public app when the page is
+ * not on the web: the single-file release opened from disk (`file:`) or
+ * embedded in an app under its own scheme (mtkprof's `mtkprof://planviz/`).
+ * Such a link means nothing to the recipient. The plan rides in the hash,
+ * which never reaches the server.
  */
 export function shareBaseUrl(href: string): URL {
   const url = new URL(href);
-  return url.protocol === 'file:' ? new URL(PUBLIC_APP_URL) : url;
+  return url.protocol === 'http:' || url.protocol === 'https:' ? url : new URL(PUBLIC_APP_URL);
 }
 
 /**
