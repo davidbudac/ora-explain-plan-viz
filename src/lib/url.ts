@@ -375,7 +375,7 @@ export async function buildShareUrl(payload: SharePayload): Promise<ShareResult>
 }
 
 const SHAREABLE_VIEW_MODES: readonly ViewMode[] = [
-  'hierarchical', 'sankey', 'flame', 'tabular', 'text', 'sql', 'diagnostics', 'metadata', 'compare', 'monitor', 'experimental',
+  'hierarchical', 'sankey', 'tabular', 'text', 'sql', 'diagnostics', 'metadata', 'compare', 'monitor', 'experimental',
 ];
 
 /**
@@ -384,6 +384,8 @@ const SHAREABLE_VIEW_MODES: readonly ViewMode[] = [
  */
 export function getSharedViewMode(payload: SharePayload): ViewMode | null {
   const value = payload.viewMode;
+  // The flame graph was removed; old links that opened it land on Experimental.
+  if (value === 'flame') return 'experimental';
   return typeof value === 'string' && (SHAREABLE_VIEW_MODES as readonly string[]).includes(value)
     ? (value as ViewMode)
     : null;

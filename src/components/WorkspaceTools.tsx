@@ -2,14 +2,13 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { usePlan } from '../hooks/usePlanContext';
 import { DENSITY_PRESET_ORDER, DENSITY_PRESET_LABELS } from '../lib/density';
 import type { DensityPreset } from '../lib/density';
-import type { FlameMetric, NodeIndicatorMetric, SankeyMetric } from '../lib/types';
+import type { NodeIndicatorMetric, SankeyMetric } from '../lib/types';
 import { FilterPanelBody } from './FilterPanel';
 import { NodeDetailBody, NoSelectionBody } from './NodeDetailPanel';
 import { CustomizeViewMenu } from './CustomizeViewMenu';
 import { TreeLayoutControls } from './views/TreeLayoutControls';
 import { FOCUS_RING } from './ui';
 import { planHasHints } from '../lib/hints';
-import { flameTimeMetric, getEffectiveFlameMetric } from '../lib/flameLayout';
 
 const CONTROL_BASE = `min-h-8 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 ${FOCUS_RING}`;
 const CONTROL = `${CONTROL_BASE} px-2.5`;
@@ -38,8 +37,7 @@ function FieldLabel({ htmlFor, labelled, children }: { htmlFor: string; labelled
 }
 
 /**
- * A compact one-of-many `<select>` (the tree's node indicator, Sankey flow and
- * flame metric) — the same footprint as the density select, where a button
+ * A compact one-of-many `<select>` (the tree's node indicator and Sankey flow) — the same footprint as the density select, where a button
  * group per metric used to wrap the toolbar onto a second row.
  */
 function MetricSelect<T extends string>({
@@ -100,8 +98,8 @@ function TreeLayoutStrip() {
 
 /**
  * View-specific display controls for the active view: tree → node density
- * (+ Customize…), node indicator and the layout strip; Sankey → flow metric;
- * Flame → metric. Shared by the workspace toolbar and focus mode's pill.
+ * (+ Customize…), node indicator and the layout strip; Sankey → flow metric.
+ * Shared by the workspace toolbar and focus mode's pill.
  *
  * In the toolbar the tree's field labels ("Nodes", "Indicator") only show once
  * the toolbar is wide enough to spare them; `labelled` keeps them visible
@@ -110,7 +108,7 @@ function TreeLayoutStrip() {
 export function ViewControls({ includeTreeLayout = true, labelled = false }: { includeTreeLayout?: boolean; labelled?: boolean }) {
   const {
     viewMode, parsedPlan, treeCompareEnabled, densitySelection, applyDensityPreset,
-    nodeIndicatorMetric, setNodeIndicatorMetric, sankeyMetric, setSankeyMetric, flameMetric, setFlameMetric, experimentalSubView,
+    nodeIndicatorMetric, setNodeIndicatorMetric, sankeyMetric, setSankeyMetric,
     hintLens, setHintLens,
   } = usePlan();
   const densityId = useId();
@@ -184,24 +182,6 @@ export function ViewControls({ includeTreeLayout = true, labelled = false }: { i
         : []),
     ];
     return <MetricSelect label="Flow" title="Flow metric — what the band widths represent" value={sankeyMetric} options={options} onChange={setSankeyMetric} labelled />;
-  }
-
-  if (viewMode === 'experimental' && experimentalSubView === 'flame') {
-    const timeMetric = flameTimeMetric(parsedPlan);
-    const options: SegmentOption<FlameMetric>[] = [
-      { value: 'cost', label: 'Cost' },
-      ...(hasActualStats
-        ? ([
-            ...(timeMetric === 'actualTime' ? [{ value: 'actualTime', label: 'A-Time' }] : []),
-            ...(timeMetric === 'activity' ? [{ value: 'activity', label: 'Activity', title: 'Share of ASH samples' }] : []),
-            { value: 'actualRows', label: 'A-Rows' },
-          ] as SegmentOption<FlameMetric>[])
-        : []),
-    ];
-    const effective = getEffectiveFlameMetric(flameMetric, hasActualStats, timeMetric);
-    // Activity is how SQL Monitor plans show the time choice, so it is saved as that choice.
-    const onChange = (metric: FlameMetric) => setFlameMetric(metric === 'activity' ? 'actualTime' : metric);
-    return <MetricSelect label="Metric" title="Flame graph metric — what the bar widths represent" value={effective} options={options} onChange={onChange} labelled />;
   }
 
   return null;

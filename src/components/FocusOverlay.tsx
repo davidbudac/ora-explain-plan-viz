@@ -30,7 +30,7 @@ type PillPanel = 'filters' | 'findings' | 'view';
  */
 export function FocusOverlay() {
   const {
-    filters, setFilters, filteredNodes, parsedPlan, advisorReport, selectedNodes, viewMode, experimentalSubView,
+    filters, setFilters, filteredNodes, parsedPlan, advisorReport, selectedNodes, viewMode,
   } = usePlan();
   const [openPanel, setOpenPanel] = useState<PillPanel | null>(null);
   const pillRef = useRef<HTMLDivElement>(null);
@@ -68,9 +68,8 @@ export function FocusOverlay() {
 
   const togglePanel = (panel: PillPanel) =>
     setOpenPanel((current) => (current === panel ? null : panel));
-  // Only the tree, Sankey and flame graph have display controls to offer.
-  const hasViewControls =
-    viewMode === 'hierarchical' || viewMode === 'sankey' || (viewMode === 'experimental' && experimentalSubView === 'flame');
+  // Only the tree and Sankey have display controls to offer.
+  const hasViewControls = viewMode === 'hierarchical' || viewMode === 'sankey';
 
   return (
     <>

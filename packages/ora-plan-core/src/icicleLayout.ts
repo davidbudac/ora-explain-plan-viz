@@ -1,10 +1,12 @@
-import type { ParsedPlan, PlanNode } from './types.ts';
-import { usesActivityRanking } from './analysis.ts';
+import type { PlanNode } from './types.ts';
 
-/** `activity` is each operation's own share of ASH samples (%); the others are cumulative per operation. */
-export type FlameMetric = 'actualTime' | 'activity' | 'cost' | 'actualRows' | 'rows';
+/**
+ * Icicle layout of a plan sized by rows: estimated (`rows`) or actual (`actualRows`).
+ * Used by the Experimental Morph view to animate estimate → actual.
+ */
+export type IcicleMetric = 'actualRows' | 'rows';
 
-export interface FlameRect {
+export interface IcicleRect {
   node: PlanNode;
   x0: number;        // px within [0, width]
   x1: number;
@@ -13,22 +15,16 @@ export interface FlameRect {
   selfValue: number; // value - Σ children rolled-up values, >= 0
 }
 
-export interface FlameLayoutOptions {
+export interface IcicleLayoutOptions {
   width: number;
   minWidthPx?: number; // default 2
 }
 
-function rawValue(node: PlanNode, metric: FlameMetric): number {
+function rawValue(node: PlanNode, metric: IcicleMetric): number {
   // Adaptive-plan operations the optimizer did not use did no work: they carry no
   // value of their own, so only their active descendants roll up through them.
   if (node.inactive) return 0;
   switch (metric) {
-    case 'actualTime':
-      return node.actualTime ?? 0;
-    case 'activity':
-      return node.activityPercent ?? 0;
-    case 'cost':
-      return node.cost ?? 0;
     case 'actualRows':
       // Oracle's A-Rows is already cumulative over all starts, so it is used
       // as-is. Without it, fall back to the total estimate (E-Rows × starts).
@@ -42,7 +38,7 @@ function rawValue(node: PlanNode, metric: FlameMetric): number {
   }
 }
 
-export function rollupMetric(root: PlanNode, metric: FlameMetric): Map<number, number> {
+export function rollupMetric(root: PlanNode, metric: IcicleMetric): Map<number, number> {
   const values = new Map<number, number>();
 
   function visit(node: PlanNode): number {
@@ -51,7 +47,7 @@ export function rollupMetric(root: PlanNode, metric: FlameMetric): Map<number, n
       childSum += visit(child);
     }
     const own = rawValue(node, metric);
-    const value = metric === 'activity' ? own + childSum : Math.max(own, childSum);
+    const value = Math.max(own, childSum);
     values.set(node.id, value);
     return value;
   }
@@ -127,7 +123,7 @@ function buildRects(
   px1: number,
   values: Map<number, number>,
   minWidthPx: number,
-  out: FlameRect[]
+  out: IcicleRect[]
 ): void {
   const value = values.get(node.id) ?? 0;
   let childrenValueSum = 0;
@@ -155,36 +151,15 @@ function buildRects(
   }
 }
 
-export function computeFlameLayout(
+export function computeIcicleLayout(
   root: PlanNode,
-  metric: FlameMetric,
-  opts: FlameLayoutOptions
-): FlameRect[] {
+  metric: IcicleMetric,
+  opts: IcicleLayoutOptions
+): IcicleRect[] {
   const { width } = opts;
   const minWidthPx = opts.minWidthPx ?? 2;
   const values = rollupMetric(root, metric);
-  const out: FlameRect[] = [];
+  const out: IcicleRect[] = [];
   buildRects(root, 0, 0, width, values, minWidthPx, out);
   return out;
-}
-
-/**
- * The time measure a plan's flame can show. SQL Monitor active windows of a parent and its
- * children overlap, so rolling them up is not elapsed time: those plans use ASH activity when
- * they have samples and have no time measure otherwise.
- */
-export function flameTimeMetric(plan: ParsedPlan): 'actualTime' | 'activity' | null {
-  if (!plan.timeIsActiveWindow) return 'actualTime';
-  return usesActivityRanking(plan) ? 'activity' : null;
-}
-
-/** `timeMetric` is the plan's {@link flameTimeMetric}; a time preference (A-Time or activity) resolves to it. */
-export function getEffectiveFlameMetric(
-  preferred: FlameMetric,
-  hasActualStats: boolean,
-  timeMetric: 'actualTime' | 'activity' | null = 'actualTime',
-): FlameMetric {
-  if (preferred !== 'cost' && !hasActualStats) return 'cost';
-  if (preferred === 'actualTime' || preferred === 'activity') return timeMetric ?? 'cost';
-  return preferred;
 }
