@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useReducer, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import type { ParsedPlan, PlanNode, FilterState, ViewMode, SankeyMetric, FlameMetric, ExperimentalSubView, NodeIndicatorMetric, Theme, ColorScheme, AppPalette } from '../lib/types';
+import type { ParsedPlan, PlanNode, FilterState, ViewMode, SankeyMetric, ExperimentalSubView, NodeIndicatorMetric, Theme, ColorScheme, AppPalette } from '../lib/types';
 import type { PlanSlot, CompareMetric } from '../lib/compare';
 import { createEmptySlot, DEFAULT_COMPARE_METRICS, getPlanSlotLabel } from '../lib/compare';
 import { parseExplainPlan, splitPlanBatches, getSourceDisplayName } from '../lib/parser';
@@ -148,7 +148,6 @@ interface PlanState {
   viewMode: ViewMode;
   treeCompareEnabled: boolean;
   sankeyMetric: SankeyMetric;
-  flameMetric: FlameMetric;
   experimentalSubView: ExperimentalSubView;
   nodeIndicatorMetric: NodeIndicatorMetric;
   colorScheme: ColorScheme;
@@ -186,7 +185,6 @@ type PlanAction =
   | { type: 'SET_VIEW_MODE'; payload: ViewMode }
   | { type: 'SET_TREE_COMPARE_ENABLED'; payload: boolean }
   | { type: 'SET_SANKEY_METRIC'; payload: SankeyMetric }
-  | { type: 'SET_FLAME_METRIC'; payload: FlameMetric }
   | { type: 'SET_EXPERIMENTAL_SUB_VIEW'; payload: ExperimentalSubView }
   | { type: 'SET_NODE_INDICATOR_METRIC'; payload: NodeIndicatorMetric }
   | { type: 'SET_COLOR_SCHEME'; payload: ColorScheme }
@@ -293,10 +291,11 @@ function parseViewModeFromUrlParam(rawValue: string): ViewMode | null {
       return 'hierarchical';
     case 'sankey':
       return 'sankey';
+    // The flame graph was removed; old `?view=flame` links open Experimental.
     case 'flame':
     case 'icicle':
     case 'flamegraph':
-      return 'flame';
+      return 'experimental';
     case 'text':
     case 'plantext':
     case 'plan-text':
@@ -414,11 +413,10 @@ const getInitialState = (): PlanState => {
     activePlanIndex: 0,
     comparePlanIndices: getDefaultComparePlanIndices(initialPlans),
     compareMetrics: settings.compareMetrics ?? DEFAULT_COMPARE_METRICS,
-    viewMode: settings.viewMode === 'flame' ? 'experimental' : settings.viewMode,
+    viewMode: settings.viewMode,
     treeCompareEnabled: false,
     sankeyMetric: settings.sankeyMetric,
-    flameMetric: settings.flameMetric ?? 'actualTime',
-    experimentalSubView: settings.viewMode === 'flame' ? 'flame' : settings.experimentalSubView ?? 'scatter',
+    experimentalSubView: settings.experimentalSubView ?? 'scatter',
     nodeIndicatorMetric: settings.nodeIndicatorMetric,
     colorScheme: settings.colorScheme ?? 'semantic',
     palette: settings.palette,
@@ -558,11 +556,7 @@ function planReducer(state: PlanState, action: PlanAction): PlanState {
     }
 
     case 'SET_VIEW_MODE':
-      // The flame graph lives under Experimental; 'flame' stays accepted for
-      // old share links, sessions, settings and `?view=flame` deep links.
-      return action.payload === 'flame'
-        ? { ...state, viewMode: 'experimental', experimentalSubView: 'flame' }
-        : { ...state, viewMode: action.payload };
+      return { ...state, viewMode: action.payload };
 
     case 'SET_TREE_COMPARE_ENABLED':
       return {
@@ -575,9 +569,6 @@ function planReducer(state: PlanState, action: PlanAction): PlanState {
 
     case 'SET_EXPERIMENTAL_SUB_VIEW':
       return { ...state, experimentalSubView: action.payload };
-
-    case 'SET_FLAME_METRIC':
-      return { ...state, flameMetric: action.payload };
 
     case 'SET_NODE_INDICATOR_METRIC':
       return { ...state, nodeIndicatorMetric: action.payload };
@@ -919,7 +910,6 @@ interface PlanContextValue {
   // Global state
   viewMode: ViewMode;
   sankeyMetric: SankeyMetric;
-  flameMetric: FlameMetric;
   experimentalSubView: ExperimentalSubView;
   nodeIndicatorMetric: NodeIndicatorMetric;
   colorScheme: ColorScheme;
@@ -986,7 +976,6 @@ interface PlanContextValue {
   setViewMode: (mode: ViewMode) => void;
   setTreeCompareEnabled: (enabled: boolean) => void;
   setSankeyMetric: (metric: SankeyMetric) => void;
-  setFlameMetric: (metric: FlameMetric) => void;
   setExperimentalSubView: (view: ExperimentalSubView) => void;
   setNodeIndicatorMetric: (metric: NodeIndicatorMetric) => void;
   setColorScheme: (scheme: ColorScheme) => void;
@@ -2124,7 +2113,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       saveSettings({
         viewMode: state.viewMode === 'compare' ? 'hierarchical' : state.viewMode,
         sankeyMetric: state.sankeyMetric,
-        flameMetric: state.flameMetric,
         experimentalSubView: state.experimentalSubView,
         nodeIndicatorMetric: state.nodeIndicatorMetric,
         colorScheme: state.colorScheme,
@@ -2149,7 +2137,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   }, [
     state.viewMode,
     state.sankeyMetric,
-    state.flameMetric,
     state.experimentalSubView,
     state.nodeIndicatorMetric,
     state.colorScheme,
@@ -2357,10 +2344,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
 
   const setSankeyMetric = useCallback((metric: SankeyMetric) => {
     dispatch({ type: 'SET_SANKEY_METRIC', payload: metric });
-  }, []);
-
-  const setFlameMetric = useCallback((metric: FlameMetric) => {
-    dispatch({ type: 'SET_FLAME_METRIC', payload: metric });
   }, []);
 
   const setExperimentalSubView = useCallback((view: ExperimentalSubView) => {
@@ -2779,7 +2762,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     // Global state
     viewMode: state.viewMode,
     sankeyMetric: state.sankeyMetric,
-    flameMetric: state.flameMetric,
     experimentalSubView: state.experimentalSubView,
     nodeIndicatorMetric: state.nodeIndicatorMetric,
     colorScheme: state.colorScheme,
@@ -2827,7 +2809,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     setViewMode,
     setTreeCompareEnabled,
     setSankeyMetric,
-    setFlameMetric,
     setExperimentalSubView,
     setNodeIndicatorMetric,
     setColorScheme,
@@ -2941,7 +2922,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     metadataBundleWarning,
     state.viewMode,
     state.sankeyMetric,
-    state.flameMetric,
     state.experimentalSubView,
     state.nodeIndicatorMetric,
     state.colorScheme,
@@ -2985,7 +2965,6 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     setViewMode,
     setTreeCompareEnabled,
     setSankeyMetric,
-    setFlameMetric,
     setExperimentalSubView,
     setNodeIndicatorMetric,
     setColorScheme,

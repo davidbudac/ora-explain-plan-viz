@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePlan } from '../../../hooks/usePlanContext';
 import type { PlanNode } from '../../../lib/types';
-import { computeFlameLayout } from '../../../lib/flameLayout';
-import type { FlameRect } from '../../../lib/flameLayout';
+import { computeIcicleLayout } from '../../../lib/icicleLayout';
+import type { IcicleRect } from '../../../lib/icicleLayout';
 import {
   cardinalityRatioSeverity,
   nodeCardinalityRatio,
@@ -160,18 +160,18 @@ export function MorphView() {
     };
   }, []);
 
-  const estRects = useMemo((): FlameRect[] => {
+  const estRects = useMemo((): IcicleRect[] => {
     if (!parsedPlan?.rootNode || width < 50) return [];
-    return computeFlameLayout(parsedPlan.rootNode, 'rows', { width });
+    return computeIcicleLayout(parsedPlan.rootNode, 'rows', { width });
   }, [parsedPlan, width]);
 
-  const actRects = useMemo((): FlameRect[] => {
+  const actRects = useMemo((): IcicleRect[] => {
     if (!parsedPlan?.rootNode || width < 50) return [];
-    return computeFlameLayout(parsedPlan.rootNode, 'actualRows', { width });
+    return computeIcicleLayout(parsedPlan.rootNode, 'actualRows', { width });
   }, [parsedPlan, width]);
 
   const actById = useMemo(() => {
-    const m = new Map<number, FlameRect>();
+    const m = new Map<number, IcicleRect>();
     for (const r of actRects) m.set(r.node.id, r);
     return m;
   }, [actRects]);

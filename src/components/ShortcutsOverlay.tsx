@@ -44,16 +44,6 @@ const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; description: st
     ],
   },
   {
-    title: 'Flame graph',
-    items: [
-      { keys: ['Double-click'], description: 'Zoom in to a bar’s subtree' },
-      { keys: ['Esc'], description: 'Reset the zoom' },
-      { keys: ['Tab'], description: 'Move focus between bars' },
-      { keys: ['Enter'], description: 'Select the focused bar' },
-      { keys: ['Shift+Enter'], description: 'Zoom in to the focused bar' },
-    ],
-  },
-  {
     title: 'Sankey diagram',
     items: [
       { keys: ['Tab'], description: 'Move focus between nodes (the tooltip follows)' },

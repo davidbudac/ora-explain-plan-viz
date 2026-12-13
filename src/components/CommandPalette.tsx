@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { OutlineIcon, ViewIcon } from './viewIcons';
 import { hasSqlDiagnostics } from './diagnostics/DiagnosticsView';
 import { usePlan } from '../hooks/usePlanContext';
-import type { ViewMode, SankeyMetric, NodeIndicatorMetric, ColorScheme, NodeDisplayOptions, FlameMetric } from '../lib/types';
+import type { ViewMode, SankeyMetric, NodeIndicatorMetric, ColorScheme, NodeDisplayOptions } from '../lib/types';
 import type { HighlightStyle } from '../lib/annotations';
 import { hasAnnotations } from '../lib/annotations';
 import { APP_PALETTE_LABELS, APP_PALETTE_ORDER } from '../lib/types';
@@ -101,7 +101,6 @@ const SANKEY_METRIC_LABELS: Record<SankeyMetric, string> = {
 const VIEW_MODE_LABELS: Record<Exclude<ViewMode, 'ai'>, string> = {
   hierarchical: 'Tree',
   sankey: 'Sankey',
-  flame: 'Flame graph',
   tabular: 'Table',
   text: 'Plan text',
   sql: 'SQL',
@@ -121,13 +120,6 @@ const COLOR_SCHEME_LABELS: Record<ColorScheme, string> = {
   stripe: 'Stripe',
   tinted: 'Tinted',
   terminal: 'Terminal',
-};
-
-// 'rows' exists as a fallback metric but is not offered as a choice.
-const FLAME_METRIC_LABELS: Partial<Record<FlameMetric, string>> = {
-  cost: 'Cost',
-  actualTime: 'A-Time',
-  actualRows: 'A-Rows',
 };
 
 const TREE_DIRECTION_LABELS: Record<TreeLayoutDirection, string> = {
@@ -220,8 +212,6 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
     loadExample,
     loadFiles,
     selectedNodes,
-    flameMetric,
-    setFlameMetric,
     metadataBundle,
   } = usePlan();
   const toast = useToast();
@@ -828,20 +818,6 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
       });
     }
 
-    // --- Flame metric ---
-    for (const [metric, label] of Object.entries(FLAME_METRIC_LABELS) as [FlameMetric, string][]) {
-      commands.push({
-        id: `flame-${metric}`,
-        label: `Flame metric: ${label}`,
-        category: 'Metrics',
-        kind: 'select',
-        keywords: ['flame', 'graph', 'metric', label.toLowerCase()],
-        execute: () => setFlameMetric(metric),
-        isActive: () => flameMetric === metric,
-        isAvailable: () => anyPlanParsed && (metric === 'cost' || hasActualStats),
-      });
-    }
-
     // --- Bundled examples (always available, so they are keyboard-discoverable) ---
     for (const sample of SAMPLE_PLANS) {
       commands.push({
@@ -871,7 +847,7 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
     exportAnnotatedPlan, requestClearAnnotations, share, onExportPng, setBaselineDialogOpen, setReportDialogOpen, setHandoffDialogOpen, setConnectPanelOpen,
     toggleNodeDisplayOption, enableAllDisplayOptions, disableAllDisplayOptions,
     treeLayoutDirection, setTreeLayoutDirection, treeMinimap, setTreeMinimap, hintLens, setHintLens, loadExample,
-    treeActions, hasSelection, flameMetric, setFlameMetric,
+    treeActions, hasSelection,
     singleSelectedNodeId, paintNodeWithBrush, activePlanIndex, loadFiles, toast,
   ]);
 }

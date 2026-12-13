@@ -26,7 +26,7 @@ export const MAX_RECENT_TOTAL_CHARS = 4 * 1024 * 1024;
 export const MAX_RECENT_ENTRIES = 8;
 
 const VIEW_MODES: readonly ViewMode[] = [
-  'hierarchical', 'sankey', 'flame', 'tabular', 'text', 'sql', 'diagnostics', 'metadata',
+  'hierarchical', 'sankey', 'tabular', 'text', 'sql', 'diagnostics', 'metadata',
   'compare', 'monitor', 'experimental', 'ai',
 ];
 
@@ -168,7 +168,8 @@ export function loadSession(storage: Storage | null = defaultStorage()): SavedSe
     version: 1,
     savedAt: typeof obj.savedAt === 'string' ? obj.savedAt : '',
     activePlanIndex: Math.min(Math.max(0, activeRaw), slots.length - 1),
-    viewMode: isViewMode(obj.viewMode) ? obj.viewMode : 'hierarchical',
+    // 'flame' was a view in older sessions; it was removed and lands on Experimental.
+    viewMode: obj.viewMode === 'flame' ? 'experimental' : isViewMode(obj.viewMode) ? obj.viewMode : 'hierarchical',
     slots,
   };
 }

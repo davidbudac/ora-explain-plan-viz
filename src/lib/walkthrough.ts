@@ -73,7 +73,7 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     target: 'view-tabs',
     placement: 'bottom',
     body:
-      'The same plan as a sortable table, a Sankey flow, a flame graph, raw plan text, the SQL statement, schema metadata and more. Which tabs appear depends on what your plan contains.',
+      'The same plan as a sortable table, a Sankey flow, raw plan text, the SQL statement, schema metadata and more. Which tabs appear depends on what your plan contains.',
   },
   {
     id: 'plan-tabs',

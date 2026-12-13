@@ -12,7 +12,7 @@
 //          --window-size=1280,800 about:blank &
 //   3. Run:  node scripts/capture-showcase.mjs [appBaseUrl] [cdpPort] [outDir] [only]
 //      e.g.  node scripts/capture-showcase.mjs http://localhost:5173 9222 site/assets
-//            node scripts/capture-showcase.mjs http://localhost:5173 9222 site/assets flame
+//            node scripts/capture-showcase.mjs http://localhost:5173 9222 site/assets sankey
 //      A static shot also runs from the single-file build, with no dev server:
 //            node scripts/capture-showcase.mjs file://$PWD/dist-single/index.html 9222 site/assets diagnostics
 //
@@ -238,7 +238,6 @@ async function chooseOption(selectExpr, label) {
   if (!ok) throw new Error(`chooseOption: no option "${label}"`);
   await sleep(250);
 }
-const FLAME_SELECT = `document.querySelector('select[title^="Flame graph metric"]')`;
 const FLOW_SELECT = `document.querySelector('select[title^="Flow metric"]')`;
 
 async function typeText(text, { delay = 28 } = {}) {
@@ -491,41 +490,6 @@ const SHOTS = {
     await rec.stop();
     await screenshot('compare.png');
     await setViewport(1280, 800);
-  },
-
-  // 4. Flame graph: metric toggle + zoom
-  async flame() {
-    await setSettings({ flameMetric: 'cost' });
-    await goto(`${APP}?example=18&view=flame`, { waitNodes: false, filterPanel: true });
-    await waitFor(`document.querySelectorAll('svg rect').length > 5`, { label: 'flame rects' });
-    await sleep(800);
-    const rec = new Recorder('flame');
-    await rec.start();
-    await sleep(900);
-    await chooseOption(FLAME_SELECT, 'A-Time');
-    await sleep(1600);
-    // Zoom into the widest non-root bar on row 2+ (double-click).
-    const target = await evaluate(`(() => {
-      const rects = [...document.querySelectorAll('svg rect.cursor-pointer')].map(r => r.getBoundingClientRect());
-      const rows = [...new Set(rects.map(r => Math.round(r.y)))].sort((a, b) => a - b);
-      const candidates = rects.filter(r => Math.round(r.y) >= rows[2] && r.width > 120 && r.width < rects[0].width * 0.8);
-      candidates.sort((a, b) => b.width - a.width);
-      const c = candidates[0]; return c ? { cx: c.x + c.width / 2, cy: c.y + c.height / 2 } : null;
-    })()`);
-    if (!target) throw new Error('flame: no zoom candidate');
-    await clickAt(target.cx, target.cy, { clickCount: 2 });
-    await sleep(2000);
-    // Hover a bar to show a tooltip.
-    const hover = await evaluate(`(() => {
-      const rects = [...document.querySelectorAll('svg rect.cursor-pointer')].map(r => r.getBoundingClientRect()).filter(r => r.width > 80);
-      const c = rects[Math.min(3, rects.length - 1)]; return c ? { cx: c.x + c.width / 2, cy: c.y + c.height / 2 } : null;
-    })()`);
-    if (hover) { await moveCursor(hover.cx, hover.cy); await sleep(1400); }
-    // Zoom back out.
-    await clickEl(btnByText('Reset zoom'), { label: 'Reset zoom' });
-    await sleep(1400);
-    await rec.stop();
-    await screenshot('flame.png');
   },
 
   // 5. Sankey with metric toggle

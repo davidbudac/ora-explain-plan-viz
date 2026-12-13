@@ -315,10 +315,9 @@ export interface FilterState {
   minCardinalityMismatch: number;
 }
 
-export type ViewMode = 'hierarchical' | 'sankey' | 'flame' | 'tabular' | 'text' | 'sql' | 'diagnostics' | 'metadata' | 'compare' | 'monitor' | 'experimental' | 'ai';
+export type ViewMode = 'hierarchical' | 'sankey' | 'tabular' | 'text' | 'sql' | 'diagnostics' | 'metadata' | 'compare' | 'monitor' | 'experimental' | 'ai';
 export type SankeyMetric = 'rows' | 'cost' | 'actualRows' | 'actualTime';
-export type ExperimentalSubView = 'flame' | 'scatter' | 'timeline' | 'waterfall' | 'morph' | 'waits' | 'replay' | 'cinema';
-export type { FlameMetric } from './flameLayout.ts';
+export type ExperimentalSubView = 'scatter' | 'timeline' | 'waterfall' | 'morph' | 'waits' | 'replay' | 'cinema';
 export type Theme = 'light' | 'dark';
 
 export const OPERATION_CATEGORIES: Record<string, string[]> = {
@@ -526,7 +525,7 @@ const CATEGORY_FALLBACK_HEX = '#64748b';
 
 /**
  * Theme-aware paint for a category swatch in the data-viz views
- * (flame bars, sankey nodes, waterfall bars).
+ * (sankey nodes, waterfall bars).
  *
  * Light mode keeps the saturated palette hex as a solid fill. Dark mode
  * follows the tree view's grammar instead — a tinted surface (hue at ~15%)

@@ -1,4 +1,4 @@
-import type { FilterState, ViewMode, SankeyMetric, FlameMetric, ExperimentalSubView, NodeIndicatorMetric, NodeDisplayOptions, ColorScheme, AppPalette, Theme } from './types';
+import type { FilterState, ViewMode, SankeyMetric, ExperimentalSubView, NodeIndicatorMetric, NodeDisplayOptions, ColorScheme, AppPalette, Theme } from './types';
 import { APP_PALETTE_ORDER } from './types';
 import { DENSITY_PRESETS } from './density';
 import type { CompareMetric } from './compare';
@@ -28,7 +28,6 @@ export interface UserSettings {
   // View settings
   viewMode: ViewMode;
   sankeyMetric: SankeyMetric;
-  flameMetric: FlameMetric;
   experimentalSubView: ExperimentalSubView;
   nodeIndicatorMetric: NodeIndicatorMetric;
   colorScheme: ColorScheme;
@@ -112,13 +111,12 @@ export const defaultAiSections: Record<AiSectionId, boolean> = {
 
 const VALID_COLOR_SCHEMES: ColorScheme[] = ['contrast', 'semantic', 'estact', 'rail', 'ticker', 'stripe', 'tinted', 'terminal'];
 const VALID_PALETTES: AppPalette[] = APP_PALETTE_ORDER;
-const VALID_EXPERIMENTAL_SUB_VIEWS: ExperimentalSubView[] = ['flame', 'scatter', 'timeline', 'waterfall', 'morph', 'waits', 'replay', 'cinema'];
+const VALID_EXPERIMENTAL_SUB_VIEWS: ExperimentalSubView[] = ['scatter', 'timeline', 'waterfall', 'morph', 'waits', 'replay', 'cinema'];
 
 const defaultSettings: UserSettings = {
   version: SETTINGS_VERSION,
   viewMode: 'hierarchical',
   sankeyMetric: 'rows',
-  flameMetric: 'actualTime',
   experimentalSubView: 'scatter',
   nodeIndicatorMetric: 'cost',
   colorScheme: 'semantic',
@@ -184,6 +182,12 @@ export function loadSettings(theme?: Theme): UserSettings {
     if (parsed.palette && !VALID_PALETTES.includes(parsed.palette)) {
       delete parsed.palette;
     }
+
+    // The flame graph view was removed; settings that remembered it open Experimental.
+    if ((parsed.viewMode as string | undefined) === 'flame') {
+      parsed.viewMode = 'experimental';
+    }
+    delete (parsed as Record<string, unknown>).flameMetric;
 
     // Drop experimental sub-views that no longer exist (removed views fall back to the default)
     if (parsed.experimentalSubView && !VALID_EXPERIMENTAL_SUB_VIEWS.includes(parsed.experimentalSubView)) {

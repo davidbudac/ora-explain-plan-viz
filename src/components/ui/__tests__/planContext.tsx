@@ -64,7 +64,7 @@ export async function loadPlan(handle: PlanHandle, text: string = SIMPLE_PLAN): 
 /**
  * Install the ResizeObserver and DOMMatrixReadOnly stubs React Flow needs;
  * jsdom has neither. Call from beforeAll.
- * Opt-in rather than global: InputPanel, NavRibbon, Sankey, Tabular and Flame
+ * Opt-in rather than global: InputPanel, NavRibbon, Sankey and Tabular
  * branch on `typeof ResizeObserver === 'undefined'`, and a global no-op
  * observer (which never fires) would silently switch every test onto the
  * observer path.

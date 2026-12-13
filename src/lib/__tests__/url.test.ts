@@ -209,12 +209,12 @@ describe('share payload: view mode + metadata bundles', () => {
     const { build, payloads } = recordingBuilder((p) =>
       p.plans.some((plan) => plan.metadataBundle) ? SHARE_BUNDLE_MAX_URL_LENGTH + 1 : 1000,
     );
-    const result = await buildShareLink([{ rawInput: 'plan', metadataBundle: bundle }], { viewMode: 'flame', build });
+    const result = await buildShareLink([{ rawInput: 'plan', metadataBundle: bundle }], { viewMode: 'experimental', build });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.warnings.join(' ')).toMatch(/metadata bundle omitted: too large/i);
     expect(payloads).toHaveLength(2);
     expect(payloads[1].plans[0].metadataBundle).toBeUndefined();
-    expect(payloads[1].viewMode).toBe('flame');
+    expect(payloads[1].viewMode).toBe('experimental');
   });
 
   it('falls back to stripped SQL Monitor XML when even the bundle-less link fails', async () => {
@@ -259,6 +259,10 @@ describe('share payload: view mode + metadata bundles', () => {
     expect(getSharedViewMode({ plans: [], viewMode: 'ai-report' })).toBeNull();
     expect(getSharedViewMode({ plans: [], viewMode: '<script>' })).toBeNull();
     expect(getSharedViewMode({ plans: [], viewMode: 'compare' })).toBe('compare');
+  });
+
+  it('opens old flame-graph links on the Experimental tab', () => {
+    expect(getSharedViewMode({ plans: [], viewMode: 'flame' })).toBe('experimental');
   });
 });
 

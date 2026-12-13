@@ -64,7 +64,7 @@ export const EXAMPLE_DESCRIPTIONS: Record<string, ExampleDescription> = {
     description: 'Reading PX COORDINATOR, table queues and distribution methods in a parallel plan.',
   },
   '27-sql_monitor-Partitioned Star Query': {
-    description: 'A large SQL Monitor XML report of a partitioned star join — a good workout for the Tabular and Flame views.',
+    description: 'A large SQL Monitor XML report of a partitioned star join — a good workout for the Tabular and Sankey views.',
   },
   '28-sql_monitor-Partition Range Iterator': {
     description: 'Partition pruning via PARTITION RANGE ITERATOR, with a metadata bundle incl. constraints.',

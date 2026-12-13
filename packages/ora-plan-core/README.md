@@ -22,7 +22,7 @@ Everything else is pure.
 
 ## Source layout and build
 
-`src/` mirrors the old `src/lib/` of the app (`types`, `analysis`, `format`, `planSignals`, `flameLayout`, `parser/`,
+`src/` mirrors the old `src/lib/` of the app (`types`, `analysis`, `format`, `planSignals`, `icicleLayout`, `parser/`,
 `advisor/`, `metadata/`); the app's `src/lib/...` files are one-line re-exports. Sibling imports carry explicit `.ts`
 extensions so `tsc` can emit Node-compatible ESM.
 

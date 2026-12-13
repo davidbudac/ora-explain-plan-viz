@@ -1,10 +1,10 @@
 # Oracle Execution Plan Visualizer
 
-Client-side React 19 + TypeScript + Vite app that parses Oracle execution plans (DBMS_XPLAN, SQL Monitor text/XML/ACTIVE, V$SQL_PLAN JSON/CSV, xbi.sql) and renders interactive views (tree, tabular, Sankey, flame, compare, …). No backend. User-facing behaviour is documented in `site/docs.html`; how to get each input format out of Oracle is in `docs/input-formats.md`.
+Client-side React 19 + TypeScript + Vite app that parses Oracle execution plans (DBMS_XPLAN, SQL Monitor text/XML/ACTIVE, V$SQL_PLAN JSON/CSV, xbi.sql) and renders interactive views (tree, tabular, Sankey, compare, …). No backend. User-facing behaviour is documented in `site/docs.html`; how to get each input format out of Oracle is in `docs/input-formats.md`.
 
 ## Where things live
 
-- `packages/ora-plan-core/`: types, parsers, `analysis`, `format`, `hints`, `planSignals`, `flameLayout`, the advisor and its rules. No React, no DOM (except `DOMParser` for SQL Monitor XML). **Edit here.** The matching `src/lib/...` files are one-line `export *` shims kept so app imports work. `npm test` builds the package first (`pretest` → `build:core`); modern-tkprof vendors its `dist/`.
+- `packages/ora-plan-core/`: types, parsers, `analysis`, `format`, `hints`, `planSignals`, `icicleLayout`, the advisor and its rules. No React, no DOM (except `DOMParser` for SQL Monitor XML). **Edit here.** The matching `src/lib/...` files are one-line `export *` shims kept so app imports work. `npm test` builds the package first (`pretest` → `build:core`); modern-tkprof vendors its `dist/`.
 - `src/lib/`: app-only logic (url/session/annotations/compare/AI/agent/metadata…); `src/hooks/usePlanContext.tsx`: global state; `src/components/ui/`: shared primitives.
 - `src/examples/`: bundled examples, auto-loaded by the `NN-category-Name.txt` filename; blurbs and start-screen `featured` flags in `examples/descriptions.ts`.
 - `skills/oracle-plan-analysis/`: companion agent skill, bundled into the app (`lib/agentSkill.ts`).
@@ -39,7 +39,7 @@ npm run build:single   # dist-single/index.html, opens from file://; v* tag → 
 ## Invariants
 
 - **Nothing leaves the browser.** Network code lives in four modules only, enforced by `src/lib/__tests__/networkBoundary.test.ts`: `src/lib/agent/client.ts` (local DB connector, build-gated on `VITE_ENABLE_DB_AGENT=1`; Pages build never sets it) and the AI providers `src/lib/ai/providers/{anthropic,openaiCompat,agent}.ts`. The only third-party resources a page loads are Google Fonts stylesheets (`index.html`, `src/index.css`) and, in the GitHub Pages build only, the GoatCounter page-view script (`APP_ANALYTICS=1`). AI sends only on explicit Run, to the chosen provider; API keys live in sessionStorage only (`lib/ai/secrets.ts`), never in localStorage, settings or share URLs. AI-suggested SQL never runs without per-script user approval. The service worker never intercepts non-GET, cross-origin or agent requests and never caches plan data.
-- **Old saved state keeps loading**: share URLs (`lib/url.ts`, versioned `workspace` block, read tolerantly), session autosave (`lib/session.ts`), annotation exports (`NodeHighlight.style` optional). The `flame` view mode is a legacy alias redirected to Experimental → Flame.
+- **Old saved state keeps loading**: share URLs (`lib/url.ts`, versioned `workspace` block, read tolerantly), session autosave (`lib/session.ts`), annotation exports (`NodeHighlight.style` optional). The removed `flame` view mode (links, sessions, settings) opens Experimental.
 - All localStorage access is try/catch-guarded and size-capped; oversized sessions are skipped, never truncated.
 - `generateId()` (`lib/ids.ts`), not `crypto.randomUUID` (plain-HTTP origins).
 

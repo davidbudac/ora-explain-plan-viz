@@ -23,11 +23,10 @@ describe('loadExample view hint', () => {
   it('switches to the example\'s view after a successful load', async () => {
     const ctx = renderPlanContext();
     await act(async () => {
-      await ctx.current().loadExample(sample({ view: 'flame' }));
+      await ctx.current().loadExample(sample({ view: 'sankey' }));
     });
     expect(ctx.current().parsedPlan).not.toBeNull();
-    expect(ctx.current().viewMode).toBe('experimental');
-    expect(ctx.current().experimentalSubView).toBe('flame');
+    expect(ctx.current().viewMode).toBe('sankey');
   });
 
   it('leaves the view alone when the example has no hint', async () => {
@@ -60,7 +59,7 @@ describe('loadExample view hint', () => {
     const ctx = renderPlanContext();
     const before = ctx.current().viewMode;
     await act(async () => {
-      await ctx.current().loadExample(sample({ data: 'not a plan at all', view: 'flame' }));
+      await ctx.current().loadExample(sample({ data: 'not a plan at all', view: 'sankey' }));
     });
     expect(ctx.current().viewMode).toBe(before);
   });
