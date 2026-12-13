@@ -153,6 +153,15 @@ describe('sqlFindings', () => {
 
     expect(byId['history-slower-plan'].title).toMatch(/^Plan 3063183323 is \d+(\.\d)?× slower per execution than plan 2051936278$/);
     expect(byId['history-plan-change'].title).toBe('The plan changed 2 times in the AWR history');
+    // What a chip shows: a short label and the number the finding turns on.
+    expect(findings.map((f) => [f.label, f.value])).toEqual([
+      ['Slower plan', '4.5×'],
+      ['Plan changes', '2'],
+      ['Same plan, spread', '437×'],
+      ['Plans in shared pool', '2'],
+      ['Bind-aware', '4 of 7'],
+      ['Not shared', 'OPTIMIZER_MISMATCH'],
+    ]);
     expect(byId['history-plan-change'].detail).toContain('plan 3063183323 gave way to plan 2051936278');
 
     // The index plan ran wide binds in snapshot 6161: more buffers per execution, not more waiting.

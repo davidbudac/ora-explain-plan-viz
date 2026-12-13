@@ -41,15 +41,42 @@ const open = async (label: string) => {
 };
 
 describe('Diagnostics tab', () => {
-  it('starts on the summary: counts and every finding', async () => {
+  it('starts on the summary: a chip per finding, and charts in place of sentences', async () => {
     await setup();
     expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Summary');
     expect(button('Child cursors').textContent).toBe('Child cursors7');
-    expect(text()).toContain('Plans in AWR2');
-    expect(text()).toContain('AWR snapshots10');
+    const chips = [...document.querySelectorAll('[aria-label="Findings"] button')].map((b) => b.textContent);
+    expect(chips).toEqual([
+      'Warning: Slower plan4.5×',
+      'Notice: Plan changes2',
+      'Notice: Same plan, spread437×',
+      'Notice: Plans in shared pool2',
+      'Note: Bind-aware4 of 7',
+      'Note: Not sharedOPTIMIZER_MISMATCH',
+    ]);
+    // No finding is spelled out until its chip is opened.
+    expect(text()).not.toContain('slower per execution than');
+
+    expect(text()).toContain('10 snapshots');
+    expect(text()).toContain('7 child cursors · 2 plans');
+    // One bar per plan per snapshot it ran in, and a dashed line at each of the two plan changes.
+    const strip = document.querySelector('svg[role="img"]')!;
+    expect(strip.querySelectorAll('path').length).toBe(11);
+    expect(new Set([...strip.querySelectorAll('path')].map((b) => b.getAttribute('fill'))).size).toBe(2);
+    expect(strip.querySelectorAll('line[stroke-dasharray]').length).toBe(2);
+    // The seven children as chips under their two plans, and the reasons as bars.
+    expect(document.querySelectorAll('span[title^="Child "]').length).toBe(7);
+    expect(text()).toContain('OPTIMIZER_MISMATCH6/7');
+  });
+
+  it('spells a finding out when its chip is opened', async () => {
+    await setup();
+    await open('Warning: Slower plan');
+    expect(button('Warning: Slower plan').getAttribute('aria-expanded')).toBe('true');
     expect(text()).toContain('Plan 3063183323 is 4.5× slower per execution than plan 2051936278');
-    expect(text()).toContain('The plan changed 2 times in the AWR history');
-    expect(text()).toContain('2 different plans are in the shared pool right now');
+    expect(text()).toContain('103 ms against 22.9 ms per execution');
+    await open('Warning: Slower plan');
+    expect(text()).not.toContain('slower per execution than');
   });
 
   it('has nothing to show without the two sections, and says what to do', async () => {
@@ -63,11 +90,12 @@ describe('Diagnostics tab', () => {
   it('offers only the sections the bundle holds', async () => {
     await setup({ ...flip, sql_history: null } as MetadataBundle);
     expect([...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['Summary', 'Child cursors7']);
-    expect(text()).toContain('AWR history: the gather skipped it');
+    expect(text()).toContain('Not in this bundle: AWR history');
   });
 
   it('opens the history from a finding: chart, plans table and the rows behind it', async () => {
     await setup();
+    await open('Notice: Plan changes');
     await open('Open history');
 
     expect(text()).toContain('10 snapshots');
@@ -117,7 +145,7 @@ describe('Diagnostics tab', () => {
     expect(text()).toContain('Peeked bind values by child');
     expect(differsTags()).toBe(2);
 
-    const child4 = [...document.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')][4];
+    const child4 = [...document.querySelectorAll<HTMLButtonElement>('td button[aria-expanded]')][4];
     expect(child4.textContent).toContain('4');
     await act(async () => {
       click(child4);
@@ -126,13 +154,15 @@ describe('Diagnostics tab', () => {
     expect(text()).toContain('Why this child was created');
     expect(text()).toContain('Adaptive cursor sharing: the bind values have a selectivity');
     expect(text()).toContain('over 1M rows');
+    // The selectivity ranges as bars on a 0 to 1 scale.
+    expect(text()).toContain('0.811622 to 0.991983');
     expect(text()).toContain('Last captured');
   });
 
   it('says so when the bind values were left out', async () => {
     await setup(withoutBindValues(flip) as MetadataBundle);
     await open('Child cursors');
-    expect(text()).toContain('The bind values were left out of this bundle');
+    expect(text()).toContain('Bind values left out');
     expect(text()).toContain('left out');
     expect(differsTags()).toBe(0);
   });

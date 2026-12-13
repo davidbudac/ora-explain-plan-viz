@@ -6,7 +6,7 @@ import { cursorTotals, explainCursorMismatch, sqlFindings, summarizeCursors } fr
 import { formatNumberShort } from '../../lib/format';
 import { Card, Tag, formatBytes } from '../metadata/shared';
 import {
-  FindingsList,
+  FindingChips,
   PlanHash,
   TD,
   TD_NUM,
@@ -79,15 +79,15 @@ function ChildDetail({ child, bindValuesIncluded }: { child: SqlChildCursor; bin
         <div>
           <h5 className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Why this child was created</h5>
           {mismatches.length === 0 ? (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              No mismatch recorded: the first child, or the only one at the time it was parsed.
-            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">No mismatch recorded (first child).</p>
           ) : (
             <ul className="space-y-1">
               {mismatches.map((name) => (
-                <li key={name} className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-                  <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{name}</span>
-                  {explainCursorMismatch(name) ? `: ${explainCursorMismatch(name)}` : ''}
+                <li key={name} className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <Mismatch name={name} />
+                  <span className="min-w-0 truncate" title={explainCursorMismatch(name)}>
+                    {explainCursorMismatch(name)}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -179,7 +179,12 @@ function ChildDetail({ child, bindValuesIncluded }: { child: SqlChildCursor; bin
         )}
         {(histogram.length > 0 || selectivity.length > 0) && (
           <div>
-            <h5 className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Adaptive cursor sharing</h5>
+            <h5
+              className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+              title="Executions by the rows they processed, and the selectivity ranges Oracle reuses this child for"
+            >
+              Adaptive cursor sharing
+            </h5>
             {histogram.length > 0 && (
               <div className="space-y-1 mb-2">
                 {histogram.map((bucket) => (
@@ -201,29 +206,32 @@ function ChildDetail({ child, bindValuesIncluded }: { child: SqlChildCursor; bin
               </div>
             )}
             {selectivity.length > 0 && (
-              <table className="w-full border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left">
-                    <th className={TH}>Predicate</th>
-                    <th className={`${TH} text-right`}>Selectivity from</th>
-                    <th className={`${TH} text-right`}>to</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selectivity.map((s, i) => (
-                    <tr key={i} className="border-b border-slate-100 dark:border-slate-800/60 last:border-0">
-                      <td className={`${TD} font-mono`}>{s.predicate}</td>
-                      <td className={TD_NUM}>{s.low ?? '-'}</td>
-                      <td className={TD_NUM}>{s.high ?? '-'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="space-y-1">
+                {selectivity.map((s, i) => {
+                  const low = Math.min(1, Math.max(0, s.low ?? 0));
+                  const high = Math.min(1, Math.max(low, s.high ?? 1));
+                  return (
+                    <div key={i} className="flex items-center gap-2 text-[11px]">
+                      <span className="w-28 shrink-0 font-mono text-slate-500 dark:text-slate-400 truncate" title={s.predicate ?? undefined}>
+                        {s.predicate}
+                      </span>
+                      <span
+                        className="relative flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800"
+                        title="Selectivity range, on a scale from 0 to 1, this child is reused for"
+                      >
+                        <span
+                          className="absolute inset-y-0 rounded-full bg-indigo-500 dark:bg-indigo-400"
+                          style={{ left: `${low * 100}%`, width: `${Math.max(1.5, (high - low) * 100)}%` }}
+                        />
+                      </span>
+                      <span className="w-44 shrink-0 text-right font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300">
+                        {s.low ?? '-'} to {s.high ?? '-'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             )}
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Oracle reuses this child for bind values whose selectivity falls inside the ranges, and counts its
-              executions by the rows they processed.
-            </p>
           </div>
         )}
       </div>
@@ -246,36 +254,34 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
 
   if (!cursors) return null;
   const { children } = summary;
+  const maxElapsed = Math.max(0, ...children.map((c) => perExec(cursorTotals(c), 'elapsedUs') ?? 0));
 
   return (
     <div className="p-4 space-y-3 max-w-6xl">
       <div>
-        <h3 className="text-sm font-medium text-slate-800 dark:text-slate-100">Child cursors</h3>
-        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-          {bundle.plan_ref.sql_id && <span className="font-mono">{bundle.plan_ref.sql_id} · </span>}
-          V$SQL on the instance the gather ran on · {cursors.version_count}{' '}
-          {cursors.version_count === 1 ? 'child cursor' : 'child cursors'}
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <span title="The instance the gather ran on; statistics since each child was loaded">V$SQL, local instance</span>
+          {' · '}
+          {cursors.version_count} {cursors.version_count === 1 ? 'child cursor' : 'child cursors'}
           {summary.planHashes.length > 0 && ` · ${summary.planHashes.length} ${summary.planHashes.length === 1 ? 'plan' : 'plans'}`}
-          {' · statistics since each child was loaded'}
         </p>
       </div>
 
       {children.length === 0 ? (
         <Card title="Not in the shared pool">
-          <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-            The statement had no child cursor when the bundle was gathered: it aged out of the shared pool, was
-            flushed, or ran on another instance.
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+            Aged out, flushed, or ran on another instance.
           </p>
         </Card>
       ) : (
         <>
           {cursors.truncated && (
             <div className="p-2 text-[11px] rounded border bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300">
-              Only the {children.length} most recently active of {cursors.version_count} child cursors are listed.
+              The {children.length} most recently active of {cursors.version_count} child cursors.
             </div>
           )}
 
-          <FindingsList findings={findings} />
+          <FindingChips findings={findings} />
 
           <Card title={`Children (${children.length})`}>
             <div className="overflow-x-auto -mx-1">
@@ -332,11 +338,29 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
                             />
                           </td>
                           <td className={TD_NUM}>{formatNumberShort(totals.executions)}</td>
-                          {TABLE_METRICS.map((m) => (
-                            <td key={m.key} className={TD_NUM}>
-                              {m.format(perExec(totals, m.key))}
-                            </td>
-                          ))}
+                          {TABLE_METRICS.map((m) => {
+                            const value = perExec(totals, m.key);
+                            return (
+                              <td key={m.key} className={TD_NUM}>
+                                {m.key === 'elapsedUs' ? (
+                                  <span className="inline-flex items-center justify-end gap-2">
+                                    <span className="inline-block w-14 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                      <span
+                                        className="block h-full rounded-full"
+                                        style={{
+                                          width: value !== undefined && maxElapsed > 0 ? `${Math.max(2, (value / maxElapsed) * 100)}%` : 0,
+                                          backgroundColor: palette.color(child.plan_hash_value),
+                                        }}
+                                      />
+                                    </span>
+                                    <span className="inline-block min-w-16">{m.format(value)}</span>
+                                  </span>
+                                ) : (
+                                  m.format(value)
+                                )}
+                              </td>
+                            );
+                          })}
                           <td className={TD}>
                             <span className="inline-flex gap-1">
                               {child.is_bind_aware ? (
@@ -381,18 +405,14 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
                 </tbody>
               </table>
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Open a child for its bind values, its adaptive cursor sharing data and the reason it exists. Hover a
-              reason for what it means.
-            </p>
           </Card>
 
           {summary.peekedBinds.length > 0 && (
             <Card title="Peeked bind values by child">
+              {/* The dot is the child's plan: the same colour means the same plan. */}
               {!summary.bindValuesIncluded && (
                 <p className="mb-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  The bind values were left out of this bundle (the gather's NOBINDS keyword, or a share link). Names
-                  and types are kept.
+                  Bind values left out (NOBINDS or a share link).
                 </p>
               )}
               <div className="overflow-x-auto -mx-1">
@@ -432,10 +452,6 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
                   </tbody>
                 </table>
               </div>
-              <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                The values the optimizer saw when it built each child's plan. The dot is the child's plan: the same
-                colour means the same plan.
-              </p>
             </Card>
           )}
         </>

@@ -6,7 +6,7 @@ import { formatNumberShort } from '../../lib/format';
 import { Card } from '../metadata/shared';
 import { SqlHistoryChart } from './SqlHistoryChart';
 import {
-  FindingsList,
+  FindingChips,
   PlanHash,
   TD,
   TD_NUM,
@@ -56,9 +56,7 @@ export function SqlHistoryPane({ bundle }: { bundle: MetadataBundle }) {
   return (
     <div className="p-4 space-y-3 max-w-6xl">
       <div>
-        <h3 className="text-sm font-medium text-slate-800 dark:text-slate-100">Performance history</h3>
-        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-          {bundle.plan_ref.sql_id && <span className="font-mono">{bundle.plan_ref.sql_id} · </span>}
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
           AWR ({history.source})
           {summary.snapshots.length > 0 && (
             <>
@@ -80,20 +78,19 @@ export function SqlHistoryPane({ bundle }: { bundle: MetadataBundle }) {
 
       {summary.snapshots.length === 0 ? (
         <Card title="No AWR rows">
-          <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-            AWR holds nothing for this statement. It keeps only the top statements of each snapshot, so a
-            statement that was never among them, or that ran before the retention window, leaves no history.
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+            Never among the top statements of a snapshot, or older than the retention.
           </p>
         </Card>
       ) : (
         <>
           {history.truncated && (
             <div className="p-2 text-[11px] rounded border bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300">
-              The history was cut to its newest rows to keep the bundle small. Older snapshots exist in AWR.
+              Newest rows only: older snapshots exist in AWR.
             </div>
           )}
 
-          <FindingsList findings={findings} />
+          <FindingChips findings={findings} />
 
           <Card title="Over time">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3">
@@ -137,8 +134,7 @@ export function SqlHistoryPane({ bundle }: { bundle: MetadataBundle }) {
             <SqlHistoryChart summary={summary} metric={metric} logScale={logScale} color={palette.color} theme={theme} />
             {summary.plans.length > palette.plans.length && (
               <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                {summary.plans.length} plans: the first {palette.plans.length} have a colour of their own, the grey ones are
-                told apart in the table below.
+                {summary.plans.length} plans: grey ones are told apart in the table.
               </p>
             )}
           </Card>
@@ -213,10 +209,6 @@ export function SqlHistoryPane({ bundle }: { bundle: MetadataBundle }) {
                 </tbody>
               </table>
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Averages over every snapshot the plan appears in. Compare the rows per execution before blaming a plan:
-              plans that return very different row counts ran for different bind values.
-            </p>
           </Card>
 
           <Card title="Snapshots">

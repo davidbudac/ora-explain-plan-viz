@@ -1,4 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { FOCUS_RING } from '../ui';
 import type { MetadataBundle } from '../../lib/metadata/bundle';
 import { formatMicros, summarizeCursors, summarizeSqlHistory } from '../../lib/metadata/sqlDossier';
 import type { SqlFinding, SqlWorkMetric, SqlWorkTotals } from '../../lib/metadata/sqlDossier';
@@ -65,63 +68,135 @@ export function PlanHash({ planHash, color, loaded }: { planHash: number | null;
   );
 }
 
-const FINDING_STYLE: Record<SqlFinding['level'], { box: string; label: string; icon: string }> = {
+const FINDING_STYLE: Record<SqlFinding['level'], { chip: string; ink: string; label: string; icon: string }> = {
   warning: {
-    box: 'border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-900/20',
+    chip: 'border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-900/20',
+    ink: 'text-amber-600 dark:text-amber-400',
     label: 'Warning',
     icon: 'M12 9v4m0 4h.01M10.3 3.9L2.5 17.5A2 2 0 004.2 20.5h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z',
   },
   notice: {
-    box: 'border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-900/20',
+    chip: 'border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-900/20',
+    ink: 'text-blue-600 dark:text-blue-400',
     label: 'Notice',
     icon: 'M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
   },
   info: {
-    box: 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950',
+    chip: 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900',
+    ink: 'text-slate-400 dark:text-slate-500',
     label: 'Note',
     icon: 'M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
   },
 };
 
-/** The findings of one pane (or of both, on the overview), each with an optional "show me" action. */
-export function FindingsList({ findings, onOpen }: { findings: SqlFinding[]; onOpen?: (finding: SqlFinding) => void }) {
-  if (findings.length === 0) return null;
+const LINK = `text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline rounded ${FOCUS_RING}`;
+
+/** A text button in the link colour: "Details", "Show all". */
+export function LinkButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
-    <ul className="space-y-1.5">
-      {findings.map((finding) => {
-        const style = FINDING_STYLE[finding.level];
-        return (
-          <li key={finding.id} className={`flex gap-2 rounded-md border p-2 text-[11px] leading-relaxed ${style.box}`}>
-            <svg
-              className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${finding.level === 'warning' ? 'text-amber-600 dark:text-amber-400' : finding.level === 'notice' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'}`}
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={style.icon} />
-            </svg>
-            <div className="min-w-0 flex-1">
-              <div className="font-medium text-slate-800 dark:text-slate-100">
-                <span className="sr-only">{style.label}: </span>
-                {finding.title}
-              </div>
-              <div className="text-slate-600 dark:text-slate-400">{finding.detail}</div>
-            </div>
-            {onOpen && (
+    <button type="button" onClick={onClick} className={LINK}>
+      {children}
+    </button>
+  );
+}
+
+/**
+ * The findings as one row of chips: a label and the number it turns on. A chip opens its sentence
+ * and the numbers behind it, so the row stays readable at a glance.
+ */
+export function FindingChips({ findings, onOpen }: { findings: SqlFinding[]; onOpen?: (finding: SqlFinding) => void }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  if (findings.length === 0) return null;
+  const open = findings.find((f) => f.id === openId);
+  return (
+    <div>
+      <ul className="flex flex-wrap gap-1.5" aria-label="Findings">
+        {findings.map((finding) => {
+          const style = FINDING_STYLE[finding.level];
+          const isOpen = finding.id === openId;
+          return (
+            <li key={finding.id}>
               <button
                 type="button"
-                onClick={() => onOpen(finding)}
-                className="shrink-0 self-start text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 rounded"
+                aria-expanded={isOpen}
+                title={finding.title}
+                onClick={() => setOpenId(isOpen ? null : finding.id)}
+                className={`h-7 pl-2 pr-2.5 inline-flex items-center gap-1.5 rounded-full border text-[11px] text-slate-700 dark:text-slate-200 ${style.chip} ${isOpen ? 'ring-2 ring-blue-500/40' : 'hover:border-slate-400 dark:hover:border-slate-500'} ${FOCUS_RING}`}
               >
-                {finding.section === 'history' ? 'Open history' : 'Open cursors'}
+                <svg className={`w-3.5 h-3.5 shrink-0 ${style.ink}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={style.icon} />
+                </svg>
+                <span className="sr-only">{style.label}: </span>
+                {finding.label}
+                {finding.value && (
+                  <span className="font-mono font-semibold text-slate-900 dark:text-slate-50">{finding.value}</span>
+                )}
               </button>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+            </li>
+          );
+        })}
+      </ul>
+      {open && (
+        <div className="mt-1.5 flex items-start gap-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] leading-relaxed">
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-slate-800 dark:text-slate-100">{open.title}</div>
+            <div className="text-slate-600 dark:text-slate-400">{open.detail}</div>
+          </div>
+          {onOpen && (
+            <span className="shrink-0">
+              <LinkButton onClick={() => onOpen(open)}>
+                {open.section === 'history' ? 'Open history' : 'Open cursors'}
+              </LinkButton>
+            </span>
+          )}
+        </div>
+      )}
+    </div>
   );
+}
+
+/** A titled card with the counts beside the title and one action on the right. */
+export function Panel({
+  title,
+  meta,
+  action,
+  children,
+}: {
+  title: string;
+  meta?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+      <div className="flex items-baseline gap-2 mb-2.5">
+        <h4 className="text-[11px] font-medium text-slate-700 dark:text-slate-200 shrink-0">{title}</h4>
+        {meta && <span className="min-w-0 truncate text-[11px] text-slate-400 dark:text-slate-500">{meta}</span>}
+        {action && <span className="ml-auto shrink-0">{action}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** Width of the element the returned ref is put on, followed while it resizes. */
+export function useWidth(initial = 720): [RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(initial);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setWidth(Math.round(w));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
 }
 
 /** A count that may be a fraction (rows per execution): `0.25`, `7.5`, `1,234`, `1.2M`. */

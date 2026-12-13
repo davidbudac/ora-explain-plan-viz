@@ -837,11 +837,13 @@ SQL&gt; @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"</code></pre
       </p>
       <ul>
         <li>
-          <strong>Summary</strong> starts with what the numbers show: a plan that is slower per execution than another, a
-          plan change and when it happened, one plan that ran much slower in one snapshot than in another (and whether it
-          read more buffers or only waited longer), several plans in the shared pool at once, a long list of child
-          cursors. Each finding opens the section it came from. A section the bundle lacks (no Diagnostics Pack, no read
-          access to <code>V$SQL</code>) is named with the reason.
+          <strong>Summary</strong> is built to be read at a glance. A row of chips names what stands out with the number
+          it turns on (<em>Slower plan 4.5×</em>, <em>Plan changes 2</em>, <em>Same plan, spread 437×</em>,
+          <em>Bind-aware 4 of 7</em>); click a chip for the sentence and the numbers behind it. Below, <em>AWR history</em>
+          draws the average elapsed time per execution of each plan as bars and every snapshot as a strip of bars
+          coloured by plan, with a dashed line at each plan change. <em>Shared pool</em> shows the child cursors as chips
+          under the plan they use (struck out when retired, dotted when bind-aware) and the reasons they were not shared
+          as bars. A section the bundle lacks (no Diagnostics Pack, no read access to <code>V$SQL</code>) is named.
         </li>
         <li>
           <strong>Performance history</strong> charts the AWR snapshots: one line per plan hash value for the chosen measure

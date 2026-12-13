@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { SqlHistorySnapshot, SqlHistorySummary } from '../../lib/metadata/sqlDossier';
 import { formatNumberShort } from '../../lib/format';
-import { formatStamp, perExec } from './shared';
+import { formatStamp, perExec, useWidth } from './shared';
 import type { WorkMetricOption } from './shared';
 
 interface SqlHistoryChartProps {
@@ -50,25 +50,6 @@ interface Slot {
   /** Centre and width of the snapshot's interval on the x axis, in pixels. */
   x: number;
   span: number;
-}
-
-function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(720);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const w = el.getBoundingClientRect().width;
-      if (w > 0) setWidth(Math.round(w));
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width];
 }
 
 /**

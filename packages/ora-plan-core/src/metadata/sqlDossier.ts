@@ -349,7 +349,13 @@ export type SqlFindingLevel = 'info' | 'notice' | 'warning';
 export interface SqlFinding {
   id: string;
   level: SqlFindingLevel;
+  /** Two or three words naming what the finding is about, for a chip: `Slower plan`. */
+  label: string;
+  /** The number or name the finding turns on, beside the label: `4.5×`, `2`, `OPTIMIZER_MISMATCH`. */
+  value?: string;
+  /** The finding as one sentence. */
   title: string;
+  /** The numbers behind it, read on demand. */
   detail: string;
   /** Which pane shows the evidence. */
   section: 'history' | 'cursors';
@@ -455,6 +461,8 @@ export function sqlFindings(
           id: 'history-slower-plan',
           level: 'warning',
           section: 'history',
+          label: 'Slower plan',
+          value: Number.isFinite(ratio) ? ratioText(ratio) : undefined,
           title: `Plan ${slowest.planHash} is ${Number.isFinite(ratio) ? ratioText(ratio) : 'far'} slower per execution than plan ${fastest.planHash}`,
           detail:
             `${formatMicros(slow)} against ${formatMicros(fast)} per execution over the AWR history ` +
@@ -482,6 +490,8 @@ export function sqlFindings(
         id: 'history-plan-change',
         level: slowerNow ? 'warning' : 'notice',
         section: 'history',
+        label: history.changes.length === 1 ? 'Plan change' : 'Plan changes',
+        value: String(history.changes.length),
         title:
           history.changes.length === 1
             ? `The plan changed once in the AWR history`
@@ -493,6 +503,7 @@ export function sqlFindings(
         id: 'history-one-plan',
         level: 'info',
         section: 'history',
+        label: 'One plan throughout',
         title: 'One plan in the whole AWR history',
         detail: `Plan ${history.plans[0].planHash} ran in all ${history.snapshots.length} snapshots that captured the statement. A slowdown here is not a plan change.`,
       });
@@ -508,6 +519,8 @@ export function sqlFindings(
         id: 'history-same-plan-varies',
         level: 'notice',
         section: 'history',
+        label: 'Same plan, spread',
+        value: ratioText(variance.ratio),
         title: `Plan ${variance.planHash} itself ran ${ratioText(variance.ratio)} slower in one snapshot than in another`,
         detail:
           `${formatMicros(variance.worstUs)} per execution in snapshot ${variance.worstSnapId} against ${formatMicros(variance.bestUs)} in snapshot ${variance.bestSnapId}, on the same plan. ` +
@@ -527,6 +540,8 @@ export function sqlFindings(
         id: 'cursors-several-plans',
         level: 'notice',
         section: 'cursors',
+        label: 'Plans in shared pool',
+        value: String(cursors.planHashes.length),
         title: `${cursors.planHashes.length} different plans are in the shared pool right now`,
         detail:
           `The ${cursors.children.length} child cursors use plans ${cursors.planHashes.join(', ')}.` +
@@ -540,6 +555,8 @@ export function sqlFindings(
         id: 'cursors-bind-aware',
         level: 'info',
         section: 'cursors',
+        label: 'Bind-aware',
+        value: `${cursors.bindAware} of ${cursors.children.length}`,
         title: 'Adaptive cursor sharing is active for this statement',
         detail: `${cursors.bindAware} of ${cursors.children.length} child cursors are bind-aware: Oracle picks a child by the selectivity of the bind values.`,
       });
@@ -550,6 +567,8 @@ export function sqlFindings(
         id: 'cursors-many-versions',
         level: 'warning',
         section: 'cursors',
+        label: 'Child cursors',
+        value: String(versions),
         title: `${versions} child cursors for one statement`,
         detail:
           'Every parse walks the list of children, which costs CPU and library cache mutex time.' +
@@ -562,6 +581,8 @@ export function sqlFindings(
         id: 'cursors-why-not-shared',
         level: 'info',
         section: 'cursors',
+        label: 'Not shared',
+        value: top.name,
         title: `Children were not shared mostly because of ${top.name}`,
         detail: explainCursorMismatch(top.name) ?? `${top.children} child cursors set ${top.name} in V$SQL_SHARED_CURSOR.`,
       });

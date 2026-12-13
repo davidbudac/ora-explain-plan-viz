@@ -3,11 +3,11 @@ import { usePlan } from '../../hooks/usePlanContext';
 import type { MetadataBundle } from '../../lib/metadata/bundle';
 import { formatUtc, sqlFindings, summarizeCursors, summarizeSqlHistory } from '../../lib/metadata/sqlDossier';
 import { formatNumberShort } from '../../lib/format';
-import { Card, StatItem } from '../metadata/shared';
 import { FOCUS_RING } from '../ui';
 import { SqlHistoryPane } from './SqlHistoryPane';
 import { SqlCursorsPane } from './SqlCursorsPane';
-import { FindingsList } from './shared';
+import { MismatchBars, PlanBars, PlanTimeline, SharedPoolMap } from './SummaryVisuals';
+import { FindingChips, LinkButton, Panel, planPalette } from './shared';
 
 type Section = 'summary' | 'history' | 'cursors';
 
@@ -29,7 +29,7 @@ function rememberSection(section: Section) {
  * A summary of findings, the AWR history per plan and the child cursors in the shared pool.
  */
 export function DiagnosticsView() {
-  const { metadataBundle: bundle } = usePlan();
+  const { metadataBundle: bundle, theme, parsedPlan } = usePlan();
   const [section, setSectionState] = useState<Section>(() => lastSection);
   const setSection = (next: Section) => {
     rememberSection(next);
@@ -42,14 +42,15 @@ export function DiagnosticsView() {
     () => (bundle ? sqlFindings(bundle, { history, cursors }) : []),
     [bundle, history, cursors],
   );
+  const palette = useMemo(() => (bundle ? planPalette(bundle, theme) : null), [bundle, theme]);
+  const loadedPlanHash = parsedPlan?.planHashValue ? Number(parsedPlan.planHashValue) : undefined;
 
-  if (!bundle || !hasSqlDiagnostics(bundle)) {
+  if (!bundle || !palette || !hasSqlDiagnostics(bundle)) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-2 text-center p-8 bg-slate-50 dark:bg-slate-950">
         <h3 className="text-sm font-medium text-slate-700 dark:text-slate-300">No statement diagnostics for this plan</h3>
         <p className="max-w-md text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-          Gather a metadata bundle for the plan's SQL_ID and attach it: the bundle then carries the statement's AWR
-          history and its child cursors.
+          Attach a metadata bundle gathered for the plan's SQL_ID.
         </p>
       </div>
     );
@@ -110,60 +111,59 @@ export function DiagnosticsView() {
         {active === 'history' && <SqlHistoryPane bundle={bundle} />}
         {active === 'cursors' && <SqlCursorsPane bundle={bundle} />}
         {active === 'summary' && (
-          <div className="p-4 space-y-3 max-w-4xl">
-            <div>
-              <h3 className="text-sm font-medium text-slate-800 dark:text-slate-100">Statement summary</h3>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                What the database recorded about this statement beyond the plan loaded here: every plan it ran with,
-                what each cost, and the cursors in the shared pool when the bundle was gathered.
-              </p>
-            </div>
+          <div className="p-4 space-y-3 max-w-6xl">
+            <FindingChips findings={findings} onOpen={(f) => setSection(f.section)} />
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-px bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
-              {bundle.sql_history && (
-                <>
-                  <StatItem label="Plans in AWR" value={String(history.plans.length)} />
-                  <StatItem label="AWR snapshots" value={String(history.snapshots.length)} />
-                  <StatItem label="Executions in AWR" value={formatNumberShort(history.totals.executions) ?? '0'} />
-                </>
-              )}
-              {bundle.cursors && (
-                <>
-                  <StatItem label="Child cursors" value={String(bundle.cursors.version_count)} />
-                  <StatItem label="Plans in shared pool" value={String(cursors.planHashes.length)} />
-                </>
-              )}
-            </div>
+            {bundle.sql_history && (
+              <Panel
+                title="AWR history"
+                meta={
+                  history.snapshots.length > 0
+                    ? `Elapsed time per execution · ${history.snapshots.length} snapshots · ${formatNumberShort(history.totals.executions) ?? '0'} executions`
+                    : 'No rows for this statement'
+                }
+                action={<LinkButton onClick={() => setSection('history')}>Details</LinkButton>}
+              >
+                {history.snapshots.length > 0 && (
+                  <div className="grid gap-x-10 gap-y-4 lg:grid-cols-2">
+                    <PlanBars summary={history} palette={palette} loadedPlanHash={loadedPlanHash} />
+                    <PlanTimeline summary={history} color={palette.color} theme={theme} />
+                  </div>
+                )}
+              </Panel>
+            )}
 
-            {findings.length > 0 ? (
-              <Card title="What the numbers show">
-                <FindingsList findings={findings} onOpen={(f) => setSection(f.section)} />
-              </Card>
-            ) : (
-              <Card title="What the numbers show">
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  Nothing stands out: no AWR rows and no child cursor for this statement.
-                </p>
-              </Card>
+            {bundle.cursors && (
+              <Panel
+                title="Shared pool"
+                meta={
+                  cursors.children.length > 0
+                    ? `${bundle.cursors.version_count} child cursors · ${cursors.planHashes.length} ${cursors.planHashes.length === 1 ? 'plan' : 'plans'}`
+                    : 'No child cursor when gathered'
+                }
+                action={<LinkButton onClick={() => setSection('cursors')}>Details</LinkButton>}
+              >
+                {cursors.children.length > 0 && (
+                  <div className="grid gap-x-10 gap-y-4 lg:grid-cols-2">
+                    <SharedPoolMap summary={cursors} palette={palette} loadedPlanHash={loadedPlanHash} />
+                    <MismatchBars summary={cursors} />
+                  </div>
+                )}
+              </Panel>
             )}
 
             {(!bundle.sql_history || !bundle.cursors) && (
-              <Card title="Not in this bundle">
-                <ul className="space-y-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-                  {!bundle.sql_history && (
-                    <li>
-                      AWR history: the gather skipped it. It needs the Diagnostics Pack
-                      (<span className="font-mono">control_management_pack_access</span>) and read access to
-                      <span className="font-mono"> DBA_HIST_SQLSTAT</span>.
-                    </li>
-                  )}
-                  {!bundle.cursors && (
-                    <li>
-                      Child cursors: <span className="font-mono">V$SQL</span> was not readable for the gathering user.
-                    </li>
-                  )}
-                </ul>
-              </Card>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Not in this bundle:{' '}
+                {!bundle.sql_history && (
+                  <span title="Needs the Diagnostics Pack (control_management_pack_access) and read access to DBA_HIST_SQLSTAT">
+                    AWR history
+                  </span>
+                )}
+                {!bundle.cursors && (
+                  <span title="V$SQL was not readable for the gathering user">child cursors</span>
+                )}
+              </p>
             )}
           </div>
         )}
