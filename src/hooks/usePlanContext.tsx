@@ -5,7 +5,7 @@ import type { ParsedPlan, PlanNode, FilterState, ViewMode, SankeyMetric, Experim
 import type { PlanSlot, CompareMetric } from '../lib/compare';
 import { createEmptySlot, DEFAULT_COMPARE_METRICS, getPlanSlotLabel } from '../lib/compare';
 import { parseExplainPlan, splitPlanBatches, getSourceDisplayName } from '../lib/parser';
-import { loadSettings, saveSettings, extractFilterSettings, applySettingsToFilters, defaultBehaviourOptions, defaultNodeDisplayOptions } from '../lib/settings';
+import { loadSettings, saveSettings, VALID_EXPERIMENTAL_SUB_VIEWS, extractFilterSettings, applySettingsToFilters, defaultBehaviourOptions, defaultNodeDisplayOptions } from '../lib/settings';
 import { matchesFilters } from '../lib/filtering';
 import { computeHottestNodeId } from '../lib/analysis';
 import { DENSITY_PRESETS, matchDensityPreset } from '../lib/density';
@@ -283,8 +283,15 @@ function findSampleByUrlParam(rawValue: string): SamplePlan | null {
 
 // `?view=` accepts a few friendly aliases in addition to the canonical ViewMode values.
 // The `compare` view requires two loaded plans and is intentionally not supported here.
+// An Experimental sub-view name (`?view=cinema`) opens Experimental on that sub-view.
+function parseExperimentalSubViewFromUrlParam(rawValue: string): ExperimentalSubView | null {
+  const normalized = rawValue.trim().toLowerCase();
+  return VALID_EXPERIMENTAL_SUB_VIEWS.find((v) => v === normalized) ?? null;
+}
+
 function parseViewModeFromUrlParam(rawValue: string): ViewMode | null {
   const normalized = rawValue.trim().toLowerCase();
+  if (parseExperimentalSubViewFromUrlParam(normalized)) return 'experimental';
   switch (normalized) {
     case 'hierarchical':
     case 'tree':
@@ -416,7 +423,7 @@ const getInitialState = (): PlanState => {
     viewMode: settings.viewMode,
     treeCompareEnabled: false,
     sankeyMetric: settings.sankeyMetric,
-    experimentalSubView: settings.experimentalSubView ?? 'scatter',
+    experimentalSubView: settings.experimentalSubView ?? 'cinema',
     nodeIndicatorMetric: settings.nodeIndicatorMetric,
     colorScheme: settings.colorScheme ?? 'semantic',
     palette: settings.palette,
@@ -2097,6 +2104,10 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       // `compare` requires two loaded plans and is intentionally not supported via URL param.
       if (mode && mode !== 'compare') {
         dispatch({ type: 'SET_VIEW_MODE', payload: mode });
+      }
+      const subView = parseExperimentalSubViewFromUrlParam(deepLink.view);
+      if (subView) {
+        dispatch({ type: 'SET_EXPERIMENTAL_SUB_VIEW', payload: subView });
       }
     }
     applyDeepLinkExtras(loadedFromUrl || restored);

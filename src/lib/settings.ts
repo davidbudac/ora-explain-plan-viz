@@ -111,13 +111,13 @@ export const defaultAiSections: Record<AiSectionId, boolean> = {
 
 const VALID_COLOR_SCHEMES: ColorScheme[] = ['contrast', 'semantic', 'estact', 'rail', 'ticker', 'stripe', 'tinted', 'terminal'];
 const VALID_PALETTES: AppPalette[] = APP_PALETTE_ORDER;
-const VALID_EXPERIMENTAL_SUB_VIEWS: ExperimentalSubView[] = ['scatter', 'timeline', 'waterfall', 'morph', 'waits', 'replay', 'cinema'];
+export const VALID_EXPERIMENTAL_SUB_VIEWS: ExperimentalSubView[] = ['scatter', 'timeline', 'waterfall', 'morph', 'waits', 'replay', 'cinema'];
 
 const defaultSettings: UserSettings = {
   version: SETTINGS_VERSION,
   viewMode: 'hierarchical',
   sankeyMetric: 'rows',
-  experimentalSubView: 'scatter',
+  experimentalSubView: 'cinema',
   nodeIndicatorMetric: 'cost',
   colorScheme: 'semantic',
   palette: 'slate',

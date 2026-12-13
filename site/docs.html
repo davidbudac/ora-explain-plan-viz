@@ -524,7 +524,7 @@ SPOOL OFF</code></pre>
 
       <h3>Experimental</h3>
       <div class="shot"><img src="assets/timeline.png" alt="Execution timeline Gantt with ASH wait-class cells" loading="lazy" /></div>
-      <p>Seven views behind a segmented switcher (the last one used is remembered):</p>
+      <p>Seven views behind a segmented switcher. It opens on Cinema the first time, then remembers the last one used:</p>
       <ul>
         <li><strong>Timeline.</strong> A Gantt of when each operation was actually active (from per-op first/last active offsets), with ASH wait-class cells per time bucket. SQL Monitor reports only: XML, or text from its Start Active and Time Active columns (without ASH cells).</li>
         <li><strong>Scatter.</strong> E-Rows vs A-Rows on log-log axes. Points on the diagonal are well estimated; distance from it is the cardinality error.</li>
@@ -1199,10 +1199,10 @@ oraplanviz-agent --allow-origin http://localhost:8081</code></pre>
         <tbody>
           <tr><td><code>plan</code></td><td>compressed payload</td><td>A shared plan. Produced by <em>Share via URL</em> or <code>plan_to_url.sql</code>. Takes precedence over the two below.</td></tr>
           <tr><td><code>example</code></td><td>display name or two-digit number</td><td>Loads a bundled example, e.g. <code>?example=22</code> or <code>?example=Cardinality%20Trap%20(NL)</code>. Unknown values are ignored.</td></tr>
-          <tr><td><code>view</code></td><td><code>tree</code>, <code>tabular</code>, <code>sankey</code>, <code>text</code>, <code>sql</code>, <code>diagnostics</code>, <code>monitor</code>, <code>experimental</code></td><td>Opens that tab. <code>compare</code> is not supported because it needs two plans.</td></tr>
+          <tr><td><code>view</code></td><td><code>tree</code>, <code>tabular</code>, <code>sankey</code>, <code>text</code>, <code>sql</code>, <code>diagnostics</code>, <code>monitor</code>, <code>experimental</code>, or an Experimental sub-view: <code>cinema</code>, <code>scatter</code>, <code>timeline</code>, <code>waterfall</code>, <code>morph</code>, <code>waits</code>, <code>replay</code></td><td>Opens that tab (a sub-view name opens Experimental on it). <code>compare</code> is not supported because it needs two plans.</td></tr>
         </tbody>
       </table></div>
-      <p>Examples: <a data-app-link data-app-query="?example=18&amp;view=sankey" href="#">?example=18&amp;view=sankey</a>, <a data-app-link data-app-query="?example=23&amp;view=experimental" href="#">?example=23&amp;view=experimental</a>.</p>
+      <p>Examples: <a data-app-link data-app-query="?example=18&amp;view=sankey" href="#">?example=18&amp;view=sankey</a>, <a data-app-link data-app-query="?example=13&amp;view=cinema" href="#">?example=13&amp;view=cinema</a>.</p>
     </section>
 
     <!-- ---------- Privacy ---------- -->
