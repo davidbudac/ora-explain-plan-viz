@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { SqlChildCursor } from '../../lib/metadata/bundle';
-import { cursorTotals, explainCursorMismatch, formatMicros } from '../../lib/metadata/sqlDossier';
+import { cursorKey, cursorTotals, explainCursorMismatch, formatMicros } from '../../lib/metadata/sqlDossier';
 import type { SqlCursorsSummary, SqlHistorySummary, SqlWorkTotals } from '../../lib/metadata/sqlDossier';
 import { formatNumberShort } from '../../lib/format';
 import { PlanHash, formatStamp, perExec, useWidth } from './shared';
@@ -217,13 +217,13 @@ function isRetired(child: SqlChildCursor): boolean {
   return child.is_shareable === false || child.is_obsolete === true;
 }
 
-function childTitle(child: SqlChildCursor, totals: SqlWorkTotals): string {
+function childTitle(child: SqlChildCursor, totals: SqlWorkTotals, multiInstance: boolean): string {
   const state = [
     child.is_bind_aware ? 'bind-aware' : child.is_bind_sensitive ? 'bind-sensitive' : null,
     isRetired(child) ? 'retired' : null,
   ].filter(Boolean);
   return [
-    `Child ${child.child_number}`,
+    multiInstance ? `Instance ${child.inst_id ?? '-'} · Child ${child.child_number}` : `Child ${child.child_number}`,
     ...state,
     `${formatNumberShort(totals.executions)} executions`,
     `${formatMicros(perExec(totals, 'elapsedUs'))} per execution`,
@@ -233,6 +233,7 @@ function childTitle(child: SqlChildCursor, totals: SqlWorkTotals): string {
 /**
  * The child cursors grouped by the plan they use: one chip per child (struck out when Oracle will
  * not pick it again, dotted when bind-aware) and what the plan cost per execution in the shared pool.
+ * With several instances the chips of each instance follow its number.
  */
 export function SharedPoolMap({
   summary,
@@ -267,22 +268,31 @@ export function SharedPoolMap({
               <span className="text-slate-700 dark:text-slate-300">
                 <PlanHash planHash={planHash} color={palette.color(planHash)} loaded={planHash !== null && planHash === loadedPlanHash} />
               </span>
-              <span className="flex flex-wrap gap-1">
-                {children.slice(0, MAX_CHILD_CHIPS).map((child) => (
-                  <span
-                    key={child.child_number}
-                    title={childTitle(child, cursorTotals(child))}
-                    className={`inline-flex items-center justify-center gap-1 min-w-6 h-6 px-1.5 rounded border font-mono ${
-                      isRetired(child)
-                        ? 'border-dashed border-slate-300 dark:border-slate-700 text-slate-400 dark:text-slate-500 line-through'
-                        : 'border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-200'
-                    }`}
-                  >
-                    {child.child_number}
-                    {child.is_bind_aware && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 dark:bg-indigo-400" aria-hidden="true" />
+              <span className="flex flex-wrap items-center gap-1">
+                {children.slice(0, MAX_CHILD_CHIPS).map((child, i) => (
+                  <Fragment key={cursorKey(child)}>
+                    {summary.multiInstance && (i === 0 || children[i - 1].inst_id !== child.inst_id) && (
+                      <span
+                        className={`font-mono text-slate-400 dark:text-slate-500 ${i > 0 ? 'ml-2' : ''}`}
+                        title={`Instance ${child.inst_id ?? '-'}`}
+                      >
+                        i{child.inst_id ?? '-'}
+                      </span>
                     )}
-                  </span>
+                    <span
+                      title={childTitle(child, cursorTotals(child), summary.multiInstance)}
+                      className={`inline-flex items-center justify-center gap-1 min-w-6 h-6 px-1.5 rounded border font-mono ${
+                        isRetired(child)
+                          ? 'border-dashed border-slate-300 dark:border-slate-700 text-slate-400 dark:text-slate-500 line-through'
+                          : 'border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {child.child_number}
+                      {child.is_bind_aware && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 dark:bg-indigo-400" aria-hidden="true" />
+                      )}
+                    </span>
+                  </Fragment>
                 ))}
                 {children.length > MAX_CHILD_CHIPS && (
                   <span className="self-center text-slate-400 dark:text-slate-500">+{children.length - MAX_CHILD_CHIPS}</span>

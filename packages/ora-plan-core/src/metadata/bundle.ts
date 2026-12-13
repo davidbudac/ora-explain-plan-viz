@@ -105,7 +105,19 @@ export function sqlHistoryRows(history: SqlHistory | null | undefined): SqlHisto
 }
 
 export interface SqlCursors {
-  /** Number of child cursors in V$SQL (this instance only). */
+  /**
+   * `cluster`: read from GV$SQL, every instance of a RAC database. `instance`: V$SQL of the
+   * instance the gather ran on. Absent in a bundle gathered before the script read GV$: instance.
+   */
+  scope?: 'cluster' | 'instance';
+  /** The instance the gather ran on. */
+  instance_number?: number | null;
+  /**
+   * The started instances with the number of child cursors each holds; 0 for an instance whose
+   * shared pool does not hold the statement. Absent in a bundle gathered before the script read GV$.
+   */
+  instances?: { inst_id: number; version_count: number }[];
+  /** Number of child cursors, over every instance read. */
   version_count: number;
   /** True when only the most recently active children are listed. */
   truncated: boolean;
@@ -149,8 +161,13 @@ export function withoutBindValues(bundle: unknown): unknown {
   return { ...bundle, cursors: { ...cursors, bind_values_included: false, children: stripped } };
 }
 
-/** One V$SQL child cursor. Statistics are cumulative since the child was loaded; times in microseconds. */
+/** One (G)V$SQL child cursor. Statistics are cumulative since the child was loaded; times in microseconds. */
 export interface SqlChildCursor {
+  /**
+   * The instance whose shared pool holds the child: with `child_number` it identifies the child,
+   * child numbers repeat across instances. Absent in a bundle gathered before the script read GV$.
+   */
+  inst_id?: number | null;
   child_number: number;
   plan_hash_value: number | null;
   full_plan_hash_value?: number | null;

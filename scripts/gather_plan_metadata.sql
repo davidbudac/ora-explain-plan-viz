@@ -43,7 +43,8 @@
 --   to a coverage warning rather than failing the gather.
 --
 --   Bundle version 4 adds two SQL_ID-mode sections about the statement itself:
---   "cursors" - its child cursors from V$SQL, with V$SQL_SHARED_CURSOR
+--   "cursors" - its child cursors from GV$SQL (every RAC instance; V$SQL of
+--   this instance when GV$SQL is not readable), with V$SQL_SHARED_CURSOR
 --   mismatch reasons, peeked binds (V$SQL_PLAN.OTHER_XML), captured binds
 --   (V$SQL_BIND_CAPTURE) and adaptive cursor sharing data (V$SQL_CS_HISTOGRAM,
 --   V$SQL_CS_SELECTIVITY); and "sql_history" - per-snapshot, per-plan
@@ -1583,18 +1584,21 @@ DECLARE
         l_profiles := t_profile_tab();
     END;
 
-    -- Patches (STATUS column absent on some pre-19c point releases)
+    -- Patches. DBA_SQL_PATCHES has no SQL_ID: a patch is matched by signature,
+    -- like a profile. (STATUS column absent on some pre-19c point releases.)
     BEGIN
-      EXECUTE IMMEDIATE
-        'SELECT name, status, created FROM dba_sql_patches WHERE sql_id = :1'
-        BULK COLLECT INTO l_patches USING g_sql_id;
+      IF l_exact_sig IS NOT NULL OR l_force_sig IS NOT NULL THEN
+        EXECUTE IMMEDIATE
+          'SELECT name, status, created FROM dba_sql_patches WHERE signature IN (:1, :2)'
+          BULK COLLECT INTO l_patches USING NVL(l_exact_sig, -1), NVL(l_force_sig, -1);
+      END IF;
     EXCEPTION
       WHEN OTHERS THEN
         IF SQLCODE = -904 THEN
           BEGIN
             EXECUTE IMMEDIATE
-              'SELECT name, CAST(NULL AS VARCHAR2(10)), created FROM dba_sql_patches WHERE sql_id = :1'
-              BULK COLLECT INTO l_patches USING g_sql_id;
+              'SELECT name, CAST(NULL AS VARCHAR2(10)), created FROM dba_sql_patches WHERE signature IN (:1, :2)'
+              BULK COLLECT INTO l_patches USING NVL(l_exact_sig, -1), NVL(l_force_sig, -1);
           EXCEPTION
             WHEN OTHERS THEN
               add_warning('DBA_SQL_PATCHES', 'SQL patch lookup failed: ' || SQLERRM);
@@ -1949,14 +1953,20 @@ DECLARE
     DBMS_LOB.APPEND(p_buffer, ']}');
   END;
 
-  -- Child cursors of the statement in this instance's shared pool (SQL_ID mode
-  -- only, bundle version 4): per-child cumulative statistics from V$SQL, why
-  -- each child could not share an existing one (V$SQL_SHARED_CURSOR), the binds
-  -- it was optimized for (peeked, from V$SQL_PLAN.OTHER_XML) and the binds last
+  -- Child cursors of the statement in the shared pool (SQL_ID mode only,
+  -- bundle version 4): per-child cumulative statistics from V$SQL, why each
+  -- child could not share an existing one (V$SQL_SHARED_CURSOR), the binds it
+  -- was optimized for (peeked, from V$SQL_PLAN.OTHER_XML) and the binds last
   -- captured (V$SQL_BIND_CAPTURE), and the adaptive cursor sharing histogram
   -- and selectivity ranges (V$SQL_CS_*). All free views. The c_max_children
   -- most recently active children are kept; every sub-query is best-effort and
   -- degrades to a coverage warning.
+  --
+  -- Every instance of a RAC database has its own shared pool, so the GV$ form
+  -- of each view is read and a child is identified by (inst_id, child_number).
+  -- When GV$SQL is not readable the section covers the instance the gather
+  -- runs on ("scope":"instance"); a sub-query that fails on its GV$ view is
+  -- repeated on the V$ view, so the other instances then lack that detail.
   --
   -- Bind values are application data: they are in the bundle on purpose,
   -- clipped to c_max_value characters. With the NOBINDS keyword the binds keep
@@ -1969,8 +1979,17 @@ DECLARE
 
     l_total    NUMBER := 0;
     l_clipped  BOOLEAN := FALSE;
+    l_gv       BOOLEAN := TRUE;               -- GV$SQL is readable: every instance
+    l_local    NUMBER;                        -- the instance the gather runs on
+    l_ok       BOOLEAN;
+
+    -- Child cursors per instance; 0 for an instance that does not hold the statement.
+    TYPE t_num_by_inst IS TABLE OF NUMBER INDEX BY PLS_INTEGER;
+    l_versions t_num_by_inst;
+    l_inst     PLS_INTEGER;
 
     TYPE t_child IS RECORD (
+      inst_id                NUMBER,
       child_number           NUMBER,
       plan_hash_value        NUMBER,
       full_plan_hash_value   NUMBER,
@@ -2013,7 +2032,8 @@ DECLARE
     TYPE t_child_tab IS TABLE OF t_child;
     l_children t_child_tab := t_child_tab();
 
-    -- Rendered JSON array bodies, keyed by child number.
+    -- Rendered JSON array bodies, keyed by child_key(inst_id, child_number).
+    c_inst_span CONSTANT PLS_INTEGER := 1000000;
     TYPE t_json_by_child IS TABLE OF VARCHAR2(32767) INDEX BY PLS_INTEGER;
     TYPE t_flag_by_child IS TABLE OF BOOLEAN INDEX BY PLS_INTEGER;
     l_keep       t_flag_by_child;
@@ -2024,19 +2044,48 @@ DECLARE
     l_cs_hist    t_json_by_child;
     l_cs_sel     t_json_by_child;
 
+    FUNCTION child_key(p_inst IN NUMBER, p_child IN NUMBER) RETURN PLS_INTEGER IS
+    BEGIN
+      RETURN NVL(p_inst, l_local) * c_inst_span + p_child;
+    END;
+
+    -- 'gv$sql' or 'v$sql', and the expression that gives a row's instance.
+    FUNCTION src(p_gv IN BOOLEAN, p_view IN VARCHAR2) RETURN VARCHAR2 IS
+    BEGIN
+      RETURN CASE WHEN p_gv THEN 'g' END || p_view;
+    END;
+
+    FUNCTION inst_expr(p_gv IN BOOLEAN) RETURN VARCHAR2 IS
+    BEGIN
+      RETURN CASE WHEN p_gv THEN 'inst_id' ELSE TO_CHAR(l_local) END;
+    END;
+
+    PROCEDURE warn_failed(p_gv IN BOOLEAN, p_view IN VARCHAR2, p_error IN VARCHAR2) IS
+    BEGIN
+      add_warning(NVL(g_sql_id, '(no sql_id)'),
+        UPPER(src(p_gv, p_view)) || ' query failed: ' || p_error
+        || CASE WHEN p_gv THEN '. Read from this instance only (' || UPPER(p_view) || ').' END);
+    END;
+
     PROCEDURE add_item(
       p_list  IN OUT NOCOPY t_json_by_child,
+      p_inst  IN NUMBER,
       p_child IN NUMBER,
       p_json  IN VARCHAR2
     ) IS
+      l_key PLS_INTEGER;
     BEGIN
-      IF p_child IS NULL OR NOT l_keep.EXISTS(p_child) THEN
+      IF p_child IS NULL THEN
         RETURN;
       END IF;
-      IF NOT p_list.EXISTS(p_child) THEN
-        p_list(p_child) := p_json;
-      ELSIF LENGTHB(p_list(p_child)) + LENGTHB(p_json) < c_max_list THEN
-        p_list(p_child) := p_list(p_child) || ',' || p_json;
+      l_key := child_key(p_inst, p_child);
+      IF NOT l_keep.EXISTS(l_key) THEN
+        RETURN;
+      END IF;
+      IF NOT p_list.EXISTS(l_key) THEN
+        p_list(l_key) := p_json;
+      ELSIF LENGTHB(p_list(l_key)) + LENGTHB(p_json) < c_max_list THEN
+        p_list(l_key) := p_list(l_key) || ',' || p_json;
       ELSE
         l_clipped := TRUE;
       END IF;
@@ -2050,10 +2099,10 @@ DECLARE
       RETURN js_string(SUBSTR(p_value, 1, c_max_value));
     END;
 
-    FUNCTION js_list(p_list IN t_json_by_child, p_child IN NUMBER) RETURN VARCHAR2 IS
+    FUNCTION js_list(p_list IN t_json_by_child, p_key IN PLS_INTEGER) RETURN VARCHAR2 IS
     BEGIN
-      IF p_list.EXISTS(p_child) THEN
-        RETURN '[' || p_list(p_child) || ']';
+      IF p_list.EXISTS(p_key) THEN
+        RETURN '[' || p_list(p_key) || ']';
       END IF;
       RETURN '[]';
     END;
@@ -2062,30 +2111,36 @@ DECLARE
     -- grows with every release, so the columns are discovered with DBMS_SQL
     -- rather than named. REASON is an XML fragment; its <reason> texts carry
     -- the detail (e.g. "Bind mismatch(33)").
-    PROCEDURE load_mismatches IS
+    PROCEDURE load_mismatches(p_gv IN BOOLEAN, p_ok OUT BOOLEAN) IS
       l_cur      INTEGER;
       l_cols     DBMS_SQL.DESC_TAB;
       l_ncols    INTEGER;
       l_ignore   INTEGER;
       l_is_flag  t_flag_by_child;             -- keyed by column position here
       l_child_at PLS_INTEGER := 0;
+      l_inst_at  PLS_INTEGER := 0;
       l_xml_at   PLS_INTEGER := 0;
       l_child    NUMBER;
+      l_row_inst NUMBER;
       l_flag     VARCHAR2(1);
       l_xml      CLOB;
       l_text     VARCHAR2(4000);
       l_reason   VARCHAR2(4000);
       l_seen     VARCHAR2(32767);
     BEGIN
+      p_ok := TRUE;
       l_cur := DBMS_SQL.OPEN_CURSOR;
       DBMS_SQL.PARSE(l_cur,
-        'SELECT * FROM v$sql_shared_cursor WHERE sql_id = :sid', DBMS_SQL.NATIVE);
+        'SELECT * FROM ' || src(p_gv, 'v$sql_shared_cursor') || ' WHERE sql_id = :sid', DBMS_SQL.NATIVE);
       DBMS_SQL.BIND_VARIABLE(l_cur, ':sid', g_sql_id);
       DBMS_SQL.DESCRIBE_COLUMNS(l_cur, l_ncols, l_cols);
       FOR i IN 1 .. l_ncols LOOP
         IF l_cols(i).col_name = 'CHILD_NUMBER' THEN
           l_child_at := i;
           DBMS_SQL.DEFINE_COLUMN(l_cur, i, l_child);
+        ELSIF l_cols(i).col_name = 'INST_ID' THEN
+          l_inst_at := i;
+          DBMS_SQL.DEFINE_COLUMN(l_cur, i, l_row_inst);
         ELSIF l_cols(i).col_name = 'REASON' THEN
           l_xml_at := i;
           DBMS_SQL.DEFINE_COLUMN(l_cur, i, l_xml);
@@ -2099,11 +2154,14 @@ DECLARE
         IF l_child_at > 0 THEN
           DBMS_SQL.COLUMN_VALUE(l_cur, l_child_at, l_child);
         END IF;
+        IF l_inst_at > 0 THEN
+          DBMS_SQL.COLUMN_VALUE(l_cur, l_inst_at, l_row_inst);
+        END IF;
         FOR i IN 1 .. l_ncols LOOP
           IF l_is_flag.EXISTS(i) THEN
             DBMS_SQL.COLUMN_VALUE(l_cur, i, l_flag);
             IF l_flag = 'Y' THEN
-              add_item(l_mismatches, l_child, js_string(l_cols(i).col_name));
+              add_item(l_mismatches, l_row_inst, l_child, js_string(l_cols(i).col_name));
             END IF;
           END IF;
         END LOOP;
@@ -2117,7 +2175,7 @@ DECLARE
               EXIT WHEN l_reason IS NULL;
               IF INSTR(l_seen, '|' || l_reason || '|') = 0 THEN
                 l_seen := l_seen || l_reason || '|';
-                add_item(l_reasons, l_child, js_string(l_reason));
+                add_item(l_reasons, l_row_inst, l_child, js_string(l_reason));
               END IF;
             END LOOP;
           END IF;
@@ -2129,72 +2187,81 @@ DECLARE
         IF DBMS_SQL.IS_OPEN(l_cur) THEN
           DBMS_SQL.CLOSE_CURSOR(l_cur);
         END IF;
-        add_warning(NVL(g_sql_id, '(no sql_id)'), 'V$SQL_SHARED_CURSOR query failed: ' || SQLERRM);
+        p_ok := FALSE;
+        warn_failed(p_gv, 'v$sql_shared_cursor', SQLERRM);
     END;
 
     -- Peeked binds: the values the optimizer saw when it built each child,
     -- stored raw in the plan's OTHER_XML (<peeked_binds><bind dty= ...>hex).
-    PROCEDURE load_peeked_binds IS
-      l_rc    SYS_REFCURSOR;
-      l_child NUMBER;
-      l_name  VARCHAR2(128);
-      l_pos   NUMBER;
-      l_dty   NUMBER;
-      l_hex   VARCHAR2(4000);
-      l_type  VARCHAR2(64);
-      l_value VARCHAR2(4000);
+    PROCEDURE load_peeked_binds(p_gv IN BOOLEAN, p_ok OUT BOOLEAN) IS
+      l_rc       SYS_REFCURSOR;
+      l_row_inst NUMBER;
+      l_child    NUMBER;
+      l_xml      CLOB;
+      l_type     VARCHAR2(64);
+      l_value    VARCHAR2(4000);
     BEGIN
+      p_ok := TRUE;
+      -- OTHER_XML is fetched as it is and taken apart here: the query against
+      -- the GV$ view, which runs on every instance, stays a plain select.
       OPEN l_rc FOR
-        'SELECT p.child_number, x.nam, x.pos, x.dty, x.val '
-        || 'FROM v$sql_plan p, XMLTABLE(''/other_xml/peeked_binds/bind'' '
-        || 'PASSING XMLTYPE(p.other_xml) COLUMNS '
-        || 'nam VARCHAR2(128) PATH ''@nam'', pos NUMBER PATH ''@pos'', '
-        || 'dty NUMBER PATH ''@dty'', val VARCHAR2(4000) PATH ''text()'') x '
-        || 'WHERE p.sql_id = :1 AND p.other_xml IS NOT NULL '
-        || 'ORDER BY p.child_number, x.pos'
+        'SELECT ' || inst_expr(p_gv) || ', child_number, other_xml FROM ' || src(p_gv, 'v$sql_plan')
+        || ' WHERE sql_id = :1 AND other_xml IS NOT NULL ORDER BY 1, 2'
         USING g_sql_id;
       LOOP
-        FETCH l_rc INTO l_child, l_name, l_pos, l_dty, l_hex;
+        FETCH l_rc INTO l_row_inst, l_child, l_xml;
         EXIT WHEN l_rc%NOTFOUND;
-        l_type := CASE l_dty
-                    WHEN 1   THEN 'VARCHAR2'
-                    WHEN 2   THEN 'NUMBER'
-                    WHEN 12  THEN 'DATE'
-                    WHEN 23  THEN 'RAW'
-                    WHEN 96  THEN 'CHAR'
-                    WHEN 100 THEN 'BINARY_FLOAT'
-                    WHEN 101 THEN 'BINARY_DOUBLE'
-                    WHEN 180 THEN 'TIMESTAMP'
-                    WHEN 181 THEN 'TIMESTAMP WITH TIME ZONE'
-                    WHEN 231 THEN 'TIMESTAMP WITH LOCAL TIME ZONE'
-                    ELSE 'TYPE ' || TO_CHAR(l_dty)
-                  END;
-        -- Types the raw decoder understands; anything else stays as hex.
-        IF l_hex IS NOT NULL AND l_dty IN (1, 2, 12, 96, 180, 181, 231) THEN
-          BEGIN
-            l_value := decode_raw_value(HEXTORAW(l_hex), l_type);
-          EXCEPTION
-            WHEN OTHERS THEN l_value := l_hex;
-          END;
-        ELSE
-          l_value := l_hex;
+        IF l_xml IS NOT NULL AND DBMS_LOB.INSTR(l_xml, '<peeked_binds>') > 0 THEN
+          FOR b IN (
+            SELECT x.nam, x.pos, x.dty, x.val
+            FROM XMLTABLE('/other_xml/peeked_binds/bind' PASSING XMLTYPE(l_xml) COLUMNS
+                   nam VARCHAR2(128) PATH '@nam', pos NUMBER PATH '@pos',
+                   dty NUMBER PATH '@dty', val VARCHAR2(4000) PATH 'text()') x
+            ORDER BY x.pos
+          ) LOOP
+            l_type := CASE b.dty
+                        WHEN 1   THEN 'VARCHAR2'
+                        WHEN 2   THEN 'NUMBER'
+                        WHEN 12  THEN 'DATE'
+                        WHEN 23  THEN 'RAW'
+                        WHEN 96  THEN 'CHAR'
+                        WHEN 100 THEN 'BINARY_FLOAT'
+                        WHEN 101 THEN 'BINARY_DOUBLE'
+                        WHEN 180 THEN 'TIMESTAMP'
+                        WHEN 181 THEN 'TIMESTAMP WITH TIME ZONE'
+                        WHEN 231 THEN 'TIMESTAMP WITH LOCAL TIME ZONE'
+                        ELSE 'TYPE ' || TO_CHAR(b.dty)
+                      END;
+            -- Types the raw decoder understands; anything else stays as hex.
+            IF b.val IS NOT NULL AND b.dty IN (1, 2, 12, 96, 180, 181, 231) THEN
+              BEGIN
+                l_value := decode_raw_value(HEXTORAW(b.val), l_type);
+              EXCEPTION
+                WHEN OTHERS THEN l_value := b.val;
+              END;
+            ELSE
+              l_value := b.val;
+            END IF;
+            add_item(l_peeked, l_row_inst, l_child,
+              '{"name":' || js_string(b.nam)
+              || ',"position":' || js_number(b.pos)
+              || ',"datatype":' || js_string(l_type)
+              || ',"value":' || js_bind_value(l_value)
+              || '}');
+          END LOOP;
         END IF;
-        add_item(l_peeked, l_child,
-          '{"name":' || js_string(l_name)
-          || ',"position":' || js_number(l_pos)
-          || ',"datatype":' || js_string(l_type)
-          || ',"value":' || js_bind_value(l_value)
-          || '}');
       END LOOP;
       CLOSE l_rc;
     EXCEPTION
       WHEN OTHERS THEN
         IF l_rc%ISOPEN THEN CLOSE l_rc; END IF;
-        add_warning(NVL(g_sql_id, '(no sql_id)'), 'Peeked binds (V$SQL_PLAN.OTHER_XML) query failed: ' || SQLERRM);
+        p_ok := FALSE;
+        warn_failed(p_gv, 'v$sql_plan', 'peeked binds (OTHER_XML): ' || SQLERRM);
     END;
 
-    PROCEDURE load_captured_binds IS
+    PROCEDURE load_captured_binds(p_gv IN BOOLEAN, p_ok OUT BOOLEAN) IS
       l_rc       SYS_REFCURSOR;
+      l_row_inst NUMBER;
       l_child    NUMBER;
       l_name     VARCHAR2(128);
       l_pos      NUMBER;
@@ -2203,22 +2270,23 @@ DECLARE
       l_at       DATE;
       l_value    VARCHAR2(4000);
     BEGIN
+      p_ok := TRUE;
       OPEN l_rc FOR
         -- VALUE_STRING prints a DATE as MM/DD/YYYY and is NULL for a TIMESTAMP:
         -- read both from VALUE_ANYDATA, in the same ISO form as peeked binds.
-        'SELECT child_number, name, position, datatype_string, was_captured, last_captured, '
+        'SELECT ' || inst_expr(p_gv) || ', child_number, name, position, datatype_string, was_captured, last_captured, '
         || 'CASE WHEN value_anydata IS NULL THEN value_string '
         || 'WHEN datatype_string = ''DATE'' THEN '
         || 'TO_CHAR(ANYDATA.ACCESSDATE(value_anydata), ''YYYY-MM-DD"T"HH24:MI:SS'') '
         || 'WHEN datatype_string LIKE ''TIMESTAMP%'' AND datatype_string NOT LIKE ''%ZONE%'' THEN '
         || 'TO_CHAR(ANYDATA.ACCESSTIMESTAMP(value_anydata), ''YYYY-MM-DD"T"HH24:MI:SS.FF3'') '
         || 'ELSE value_string END '
-        || 'FROM v$sql_bind_capture WHERE sql_id = :1 ORDER BY child_number, position'
+        || 'FROM ' || src(p_gv, 'v$sql_bind_capture') || ' WHERE sql_id = :1 ORDER BY 1, child_number, position'
         USING g_sql_id;
       LOOP
-        FETCH l_rc INTO l_child, l_name, l_pos, l_type, l_was, l_at, l_value;
+        FETCH l_rc INTO l_row_inst, l_child, l_name, l_pos, l_type, l_was, l_at, l_value;
         EXIT WHEN l_rc%NOTFOUND;
-        add_item(l_captured, l_child,
+        add_item(l_captured, l_row_inst, l_child,
           '{"name":' || js_string(l_name)
           || ',"position":' || js_number(l_pos)
           || ',"datatype":' || js_string(l_type)
@@ -2231,13 +2299,15 @@ DECLARE
     EXCEPTION
       WHEN OTHERS THEN
         IF l_rc%ISOPEN THEN CLOSE l_rc; END IF;
-        add_warning(NVL(g_sql_id, '(no sql_id)'), 'V$SQL_BIND_CAPTURE query failed: ' || SQLERRM);
+        p_ok := FALSE;
+        warn_failed(p_gv, 'v$sql_bind_capture', SQLERRM);
     END;
 
     -- Adaptive cursor sharing: executions per rows-processed bucket, and the
     -- selectivity range each bind-aware child covers.
-    PROCEDURE load_cursor_sharing IS
+    PROCEDURE load_cursor_sharing(p_gv IN BOOLEAN, p_ok OUT BOOLEAN) IS
       l_rc     SYS_REFCURSOR;
+      l_row_inst NUMBER;
       l_child  NUMBER;
       l_bucket NUMBER;
       l_count  NUMBER;
@@ -2246,26 +2316,27 @@ DECLARE
       l_low    VARCHAR2(64);
       l_high   VARCHAR2(64);
     BEGIN
+      p_ok := TRUE;
       OPEN l_rc FOR
-        'SELECT child_number, bucket_id, "COUNT" FROM v$sql_cs_histogram '
-        || 'WHERE sql_id = :1 ORDER BY child_number, bucket_id'
+        'SELECT ' || inst_expr(p_gv) || ', child_number, bucket_id, "COUNT" FROM ' || src(p_gv, 'v$sql_cs_histogram')
+        || ' WHERE sql_id = :1 ORDER BY 1, child_number, bucket_id'
         USING g_sql_id;
       LOOP
-        FETCH l_rc INTO l_child, l_bucket, l_count;
+        FETCH l_rc INTO l_row_inst, l_child, l_bucket, l_count;
         EXIT WHEN l_rc%NOTFOUND;
-        add_item(l_cs_hist, l_child,
+        add_item(l_cs_hist, l_row_inst, l_child,
           '{"bucket":' || js_number(l_bucket) || ',"count":' || js_number(l_count) || '}');
       END LOOP;
       CLOSE l_rc;
 
       OPEN l_rc FOR
-        'SELECT child_number, predicate, range_id, low, high FROM v$sql_cs_selectivity '
-        || 'WHERE sql_id = :1 ORDER BY child_number, predicate, range_id'
+        'SELECT ' || inst_expr(p_gv) || ', child_number, predicate, range_id, low, high FROM ' || src(p_gv, 'v$sql_cs_selectivity')
+        || ' WHERE sql_id = :1 ORDER BY 1, child_number, predicate, range_id'
         USING g_sql_id;
       LOOP
-        FETCH l_rc INTO l_child, l_pred, l_range, l_low, l_high;
+        FETCH l_rc INTO l_row_inst, l_child, l_pred, l_range, l_low, l_high;
         EXIT WHEN l_rc%NOTFOUND;
-        add_item(l_cs_sel, l_child,
+        add_item(l_cs_sel, l_row_inst, l_child,
           '{"predicate":' || js_string(l_pred)
           || ',"range_id":' || js_number(l_range)
           || ',"low":' || js_number_text(l_low)
@@ -2276,14 +2347,47 @@ DECLARE
     EXCEPTION
       WHEN OTHERS THEN
         IF l_rc%ISOPEN THEN CLOSE l_rc; END IF;
-        add_warning(NVL(g_sql_id, '(no sql_id)'), 'V$SQL_CS_* query failed: ' || SQLERRM);
+        p_ok := FALSE;
+        warn_failed(p_gv, 'v$sql_cs_histogram', 'adaptive cursor sharing: ' || SQLERRM);
     END;
-  BEGIN
+    -- The children and, per instance, how many there are. FALSE when the view is not readable.
+    PROCEDURE load_children(p_gv IN BOOLEAN, p_ok OUT BOOLEAN) IS
+      l_rc    SYS_REFCURSOR;
+      l_id    NUMBER;
+      l_count NUMBER;
     BEGIN
-      EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM v$sql WHERE sql_id = :1'
-        INTO l_total USING g_sql_id;
+      p_ok := TRUE;
+      l_versions.DELETE;
+      IF p_gv THEN
+        -- Every started instance, so that one without the statement shows as 0.
+        BEGIN
+          OPEN l_rc FOR 'SELECT inst_id FROM gv$instance';
+          LOOP
+            FETCH l_rc INTO l_id;
+            EXIT WHEN l_rc%NOTFOUND;
+            l_versions(l_id) := 0;
+          END LOOP;
+          CLOSE l_rc;
+        EXCEPTION
+          WHEN OTHERS THEN
+            IF l_rc%ISOPEN THEN CLOSE l_rc; END IF;
+        END;
+      ELSE
+        l_versions(l_local) := 0;
+      END IF;
+      OPEN l_rc FOR
+        'SELECT ' || inst_expr(p_gv) || ', COUNT(*) FROM ' || src(p_gv, 'v$sql')
+        || ' WHERE sql_id = :1 GROUP BY ' || inst_expr(p_gv)
+        USING g_sql_id;
+      LOOP
+        FETCH l_rc INTO l_id, l_count;
+        EXIT WHEN l_rc%NOTFOUND;
+        l_versions(l_id) := l_count;
+      END LOOP;
+      CLOSE l_rc;
       EXECUTE IMMEDIATE
-        'SELECT * FROM (SELECT * FROM (SELECT child_number, plan_hash_value, full_plan_hash_value, '
+        'SELECT * FROM (SELECT * FROM (SELECT ' || inst_expr(p_gv) || ' AS inst_id, child_number, '
+        || 'plan_hash_value, full_plan_hash_value, '
         || 'executions, elapsed_time, cpu_time, buffer_gets, disk_reads, rows_processed, '
         || 'parse_calls, fetches, end_of_fetch_count, loads, invalidations, px_servers_executions, '
         || 'user_io_wait_time, concurrency_wait_time, application_wait_time, cluster_wait_time, '
@@ -2291,26 +2395,60 @@ DECLARE
         || 'is_bind_sensitive, is_bind_aware, is_shareable, is_obsolete, is_reoptimizable, '
         || 'is_resolved_adaptive_plan, sql_profile, sql_patch, sql_plan_baseline, '
         || 'parsing_schema_name, optimizer_mode, optimizer_cost, optimizer_env_hash_value, '
-        || 'object_status FROM v$sql WHERE sql_id = :1 '
+        || 'object_status FROM ' || src(p_gv, 'v$sql') || ' WHERE sql_id = :1 '
         || 'ORDER BY last_active_time DESC NULLS LAST, child_number DESC) '
-        || 'WHERE ROWNUM <= :2) ORDER BY child_number'
+        || 'WHERE ROWNUM <= :2) ORDER BY inst_id, child_number'
         BULK COLLECT INTO l_children USING g_sql_id, c_max_children;
     EXCEPTION
       WHEN OTHERS THEN
-        add_warning(NVL(g_sql_id, '(no sql_id)'), 'V$SQL query failed: ' || SQLERRM);
-        DBMS_LOB.APPEND(p_buffer, '"cursors":null');
-        RETURN;
+        IF l_rc%ISOPEN THEN CLOSE l_rc; END IF;
+        p_ok := FALSE;
+        warn_failed(p_gv, 'v$sql', SQLERRM);
     END;
+  BEGIN
+    l_local := NVL(TO_NUMBER(SYS_CONTEXT('USERENV', 'INSTANCE')), 1);
+    load_children(TRUE, l_ok);
+    IF NOT l_ok THEN
+      l_gv := FALSE;
+      load_children(FALSE, l_ok);
+    END IF;
+    IF NOT l_ok THEN
+      DBMS_LOB.APPEND(p_buffer, '"cursors":null');
+      RETURN;
+    END IF;
 
+    l_inst := l_versions.FIRST;
+    WHILE l_inst IS NOT NULL LOOP
+      l_total := l_total + l_versions(l_inst);
+      l_inst := l_versions.NEXT(l_inst);
+    END LOOP;
     FOR i IN 1 .. l_children.COUNT LOOP
-      l_keep(l_children(i).child_number) := TRUE;
+      l_keep(child_key(l_children(i).inst_id, l_children(i).child_number)) := TRUE;
     END LOOP;
 
     IF l_children.COUNT > 0 THEN
-      load_mismatches;
-      load_peeked_binds;
-      load_captured_binds;
-      load_cursor_sharing;
+      load_mismatches(l_gv, l_ok);
+      IF NOT l_ok AND l_gv THEN
+        l_mismatches.DELETE;
+        l_reasons.DELETE;
+        load_mismatches(FALSE, l_ok);
+      END IF;
+      load_peeked_binds(l_gv, l_ok);
+      IF NOT l_ok AND l_gv THEN
+        l_peeked.DELETE;
+        load_peeked_binds(FALSE, l_ok);
+      END IF;
+      load_captured_binds(l_gv, l_ok);
+      IF NOT l_ok AND l_gv THEN
+        l_captured.DELETE;
+        load_captured_binds(FALSE, l_ok);
+      END IF;
+      load_cursor_sharing(l_gv, l_ok);
+      IF NOT l_ok AND l_gv THEN
+        l_cs_hist.DELETE;
+        l_cs_sel.DELETE;
+        load_cursor_sharing(FALSE, l_ok);
+      END IF;
     END IF;
     IF l_clipped THEN
       add_warning(NVL(g_sql_id, '(no sql_id)'),
@@ -2319,7 +2457,20 @@ DECLARE
 
     DBMS_LOB.APPEND(p_buffer,
       '"cursors":{'
-      || '"version_count":' || js_number(l_total)
+      || '"scope":' || js_string(CASE WHEN l_gv THEN 'cluster' ELSE 'instance' END)
+      || ',"instance_number":' || js_number(l_local)
+      || ',"instances":['
+    );
+    l_inst := l_versions.FIRST;
+    WHILE l_inst IS NOT NULL LOOP
+      DBMS_LOB.APPEND(p_buffer,
+        CASE WHEN l_inst <> l_versions.FIRST THEN ',' END
+        || '{"inst_id":' || js_number(l_inst) || ',"version_count":' || js_number(l_versions(l_inst)) || '}');
+      l_inst := l_versions.NEXT(l_inst);
+    END LOOP;
+    DBMS_LOB.APPEND(p_buffer,
+      ']'
+      || ',"version_count":' || js_number(l_total)
       || ',"truncated":' || js_bool(l_total > l_children.COUNT)
       || ',"bind_values_included":' || js_bool(g_bind_values)
       || ',"children":['
@@ -2327,7 +2478,8 @@ DECLARE
     FOR i IN 1 .. l_children.COUNT LOOP
       IF i > 1 THEN DBMS_LOB.APPEND(p_buffer, ','); END IF;
       DBMS_LOB.APPEND(p_buffer,
-        '{"child_number":' || js_number(l_children(i).child_number)
+        '{"inst_id":' || js_number(l_children(i).inst_id)
+        || ',"child_number":' || js_number(l_children(i).child_number)
         || ',"plan_hash_value":' || js_number(l_children(i).plan_hash_value)
         || ',"full_plan_hash_value":' || js_number(l_children(i).full_plan_hash_value)
         || ',"executions":' || js_number(l_children(i).executions)
@@ -2367,12 +2519,12 @@ DECLARE
         || ',"object_status":' || js_string(l_children(i).object_status)
       );
       -- The lists can each be close to 32K: append them one at a time.
-      DBMS_LOB.APPEND(p_buffer, ',"mismatches":' || js_list(l_mismatches, l_children(i).child_number));
-      DBMS_LOB.APPEND(p_buffer, ',"reasons":' || js_list(l_reasons, l_children(i).child_number));
-      DBMS_LOB.APPEND(p_buffer, ',"peeked_binds":' || js_list(l_peeked, l_children(i).child_number));
-      DBMS_LOB.APPEND(p_buffer, ',"captured_binds":' || js_list(l_captured, l_children(i).child_number));
-      DBMS_LOB.APPEND(p_buffer, ',"cs_histogram":' || js_list(l_cs_hist, l_children(i).child_number));
-      DBMS_LOB.APPEND(p_buffer, ',"cs_selectivity":' || js_list(l_cs_sel, l_children(i).child_number));
+      DBMS_LOB.APPEND(p_buffer, ',"mismatches":' || js_list(l_mismatches, child_key(l_children(i).inst_id, l_children(i).child_number)));
+      DBMS_LOB.APPEND(p_buffer, ',"reasons":' || js_list(l_reasons, child_key(l_children(i).inst_id, l_children(i).child_number)));
+      DBMS_LOB.APPEND(p_buffer, ',"peeked_binds":' || js_list(l_peeked, child_key(l_children(i).inst_id, l_children(i).child_number)));
+      DBMS_LOB.APPEND(p_buffer, ',"captured_binds":' || js_list(l_captured, child_key(l_children(i).inst_id, l_children(i).child_number)));
+      DBMS_LOB.APPEND(p_buffer, ',"cs_histogram":' || js_list(l_cs_hist, child_key(l_children(i).inst_id, l_children(i).child_number)));
+      DBMS_LOB.APPEND(p_buffer, ',"cs_selectivity":' || js_list(l_cs_sel, child_key(l_children(i).inst_id, l_children(i).child_number)));
       DBMS_LOB.APPEND(p_buffer, '}');
     END LOOP;
     DBMS_LOB.APPEND(p_buffer, ']}');
@@ -2491,8 +2643,6 @@ BEGIN
 
     write_objects(l_buffer);
     DBMS_LOB.APPEND(l_buffer, ',');
-    write_warnings(l_buffer);
-    DBMS_LOB.APPEND(l_buffer, ',');
     write_system_params(l_buffer);
     IF g_mode = 'SQL_ID' THEN
       DBMS_LOB.APPEND(l_buffer, ',');
@@ -2504,6 +2654,9 @@ BEGIN
       DBMS_LOB.APPEND(l_buffer, ',');
       write_cursors(l_buffer);
     END IF;
+    -- Last: every section above can add a warning.
+    DBMS_LOB.APPEND(l_buffer, ',');
+    write_warnings(l_buffer);
     DBMS_LOB.APPEND(l_buffer, '}');
   END IF;
 

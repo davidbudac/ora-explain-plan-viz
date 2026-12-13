@@ -220,8 +220,39 @@ export interface SqlBindComparison {
   differs: boolean;
 }
 
+/** The statement in one instance's shared pool. */
+export interface SqlInstanceCursors {
+  instId: number;
+  /** Child cursors the instance holds; 0 when the statement is not in its shared pool. */
+  versionCount: number;
+  /** Plans of the children Oracle can still pick (of all its children when none is left), in child order. */
+  planHashes: number[];
+}
+
+/** Identifies a child across instances: child numbers repeat from one instance to the next. */
+export function cursorKey(child: Pick<SqlChildCursor, 'inst_id' | 'child_number'>): string {
+  return `${child.inst_id ?? 0}:${child.child_number}`;
+}
+
+/** `3` on one instance, `2/3` (instance/child) when the bundle covers several. */
+export function cursorName(child: Pick<SqlChildCursor, 'inst_id' | 'child_number'>, multiInstance: boolean): string {
+  return multiInstance && child.inst_id != null ? `${child.inst_id}/${child.child_number}` : String(child.child_number);
+}
+
 export interface SqlCursorsSummary {
+  /** By instance, then by child number. */
   children: SqlChildCursor[];
+  /**
+   * One entry per instance the gather read, by instance number. Empty for a bundle that does not
+   * name the instances (gathered from V$SQL, before the script read GV$).
+   */
+  instances: SqlInstanceCursors[];
+  /** True when children of more than one instance can appear: show the instance beside the child. */
+  multiInstance: boolean;
+  /** The largest number of children on one instance: what a parse on that instance walks through. */
+  maxVersions: number;
+  /** The instance holding that many, when the bundle names instances. */
+  maxVersionsInstId: number | null;
   /** Distinct plan hash values, in child order. */
   planHashes: number[];
   /** V$SQL_SHARED_CURSOR mismatch columns with the number of children that set them, most common first. */
@@ -237,7 +268,9 @@ export interface SqlCursorsSummary {
 }
 
 export function summarizeCursors(cursors: SqlCursors | null | undefined): SqlCursorsSummary {
-  const children = [...(cursors?.children ?? [])].sort((a, b) => a.child_number - b.child_number);
+  const children = [...(cursors?.children ?? [])].sort(
+    (a, b) => (a.inst_id ?? 0) - (b.inst_id ?? 0) || a.child_number - b.child_number,
+  );
   const planHashes: number[] = [];
   const mismatches = new Map<string, number>();
   for (const child of children) {
@@ -268,8 +301,36 @@ export function summarizeCursors(cursors: SqlCursors | null | undefined): SqlCur
     bind.differs = new Set(seen).size > 1;
   }
 
+  const instIds = new Set<number>();
+  for (const inst of cursors?.instances ?? []) instIds.add(inst.inst_id);
+  for (const child of children) if (child.inst_id != null) instIds.add(child.inst_id);
+  const instances: SqlInstanceCursors[] = [...instIds]
+    .sort((a, b) => a - b)
+    .map((instId) => {
+      const own = children.filter((c) => c.inst_id === instId);
+      const usable = own.filter((c) => c.is_shareable !== false && c.is_obsolete !== true);
+      const hashes: number[] = [];
+      for (const child of usable.length > 0 ? usable : own) {
+        if (child.plan_hash_value !== null && !hashes.includes(child.plan_hash_value)) hashes.push(child.plan_hash_value);
+      }
+      return {
+        instId,
+        // The count the gather made over the whole view; the listed children when it made none.
+        versionCount: cursors?.instances?.find((i) => i.inst_id === instId)?.version_count ?? own.length,
+        planHashes: hashes,
+      };
+    });
+  const busiest = instances.reduce<SqlInstanceCursors | undefined>(
+    (max, inst) => (!max || inst.versionCount > max.versionCount ? inst : max),
+    undefined,
+  );
+
   return {
     children,
+    instances,
+    multiInstance: instances.length > 1,
+    maxVersions: busiest ? busiest.versionCount : (cursors?.version_count ?? children.length),
+    maxVersionsInstId: busiest ? busiest.instId : null,
     planHashes,
     mismatchCounts: [...mismatches.entries()]
       .map(([name, count]) => ({ name, children: count }))
@@ -533,7 +594,34 @@ export function sqlFindings(
 
   if (bundle.cursors) {
     const cursors = summaries?.cursors ?? summarizeCursors(bundle.cursors);
-    const versions = bundle.cursors.version_count;
+    // A parse walks the children of its own instance: the longest list is what costs.
+    const versions = cursors.maxVersions;
+    const holding = cursors.instances.filter((i) => i.versionCount > 0);
+    if (holding.length > 1 && new Set(holding.map((i) => [...i.planHashes].sort().join(','))).size > 1) {
+      findings.push({
+        id: 'cursors-plans-by-instance',
+        level: 'notice',
+        section: 'cursors',
+        label: 'Plans differ by instance',
+        value: `${holding.length} instances`,
+        title: 'The instances do not run this statement with the same plans',
+        detail:
+          holding.map((i) => `Instance ${i.instId}: plan ${i.planHashes.join(', ') || 'unknown'}`).join('. ') +
+          '. Each instance has its own shared pool and parses the statement for itself, with the binds and statistics it sees then.',
+      });
+    }
+    if (holding.length > 0 && holding.length < cursors.instances.length) {
+      const without = cursors.instances.filter((i) => i.versionCount === 0).map((i) => i.instId);
+      findings.push({
+        id: 'cursors-not-on-every-instance',
+        level: 'info',
+        section: 'cursors',
+        label: 'In shared pool',
+        value: `${holding.length} of ${cursors.instances.length} instances`,
+        title: `The statement is not in the shared pool of instance ${without.join(', ')}`,
+        detail: 'It never ran there, or its cursor aged out. The next execution on that instance is a hard parse and may get another plan.',
+      });
+    }
     if (cursors.planHashes.length > 1) {
       const differing = cursors.peekedBinds.filter((b) => b.differs).map((b) => b.name);
       findings.push({
@@ -569,7 +657,10 @@ export function sqlFindings(
         section: 'cursors',
         label: 'Child cursors',
         value: String(versions),
-        title: `${versions} child cursors for one statement`,
+        title:
+          cursors.multiInstance && cursors.maxVersionsInstId !== null
+            ? `${versions} child cursors for one statement on instance ${cursors.maxVersionsInstId}`
+            : `${versions} child cursors for one statement`,
         detail:
           'Every parse walks the list of children, which costs CPU and library cache mutex time.' +
           (top ? ` The most common reason here is ${top.name} (${top.children} children).` : ''),

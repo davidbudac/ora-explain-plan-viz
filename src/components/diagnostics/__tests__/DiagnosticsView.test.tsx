@@ -15,6 +15,29 @@ const flip = parseBundle(
   readFileSync('src/lib/metadata/__tests__/fixtures/gather-bundle-v4-plan-flip-19c.json', 'utf8'),
 );
 const withoutSections = { ...flip, sql_history: undefined, cursors: undefined } as MetadataBundle;
+// The same statement gathered through the GV$ views (single instance), and that capture as two
+// more instances would extend it: see threeInstances() in sqlDossier.test.ts. Not a capture.
+const gv = parseBundle(
+  readFileSync('src/lib/metadata/__tests__/fixtures/gather-bundle-v4-gv-cursors-19c.json', 'utf8'),
+);
+const rac = {
+  ...gv,
+  cursors: {
+    ...gv.cursors!,
+    version_count: 9,
+    instances: [
+      { inst_id: 1, version_count: 7 },
+      { inst_id: 2, version_count: 2 },
+      { inst_id: 3, version_count: 0 },
+    ],
+    children: [
+      ...gv.cursors!.children,
+      ...gv.cursors!.children
+        .filter((c) => c.plan_hash_value === 3063183323)
+        .map((c, i) => ({ ...c, inst_id: 2, child_number: i })),
+    ],
+  },
+} as MetadataBundle;
 
 /** Loads a plan, attaches `bundle` to it and switches to the Diagnostics tab. */
 async function setup(bundle: MetadataBundle = flip, ui = <DiagnosticsView />): Promise<PlanHandle> {
@@ -157,6 +180,43 @@ describe('Diagnostics tab', () => {
     // The selectivity ranges as bars on a 0 to 1 scale.
     expect(text()).toContain('0.811622 to 0.991983');
     expect(text()).toContain('Last captured');
+  });
+
+  it('shows no instance for a single one', async () => {
+    await setup(gv);
+    await open('Child cursors');
+    expect(text()).toContain('GV$SQL · 7 child cursors · 2 plans');
+    expect([...document.querySelectorAll('th')].map((th) => th.textContent)).not.toContain('Inst');
+  });
+
+  it('tells the instances of a RAC database apart', async () => {
+    await setup(rac);
+    // The tab reopens on the section last looked at.
+    await open('Summary');
+    expect(button('Notice: Plans differ by instance').textContent).toBe('Notice: Plans differ by instance2 instances');
+    expect(button('Note: In shared pool').textContent).toBe('Note: In shared pool2 of 3 instances');
+    expect(text()).toContain('9 child cursors · 2 plans · 3 instances');
+    // Nine chips, and an instance label in front of each run of them: i1 under both plans, i2 under one.
+    expect(document.querySelectorAll('span[title^="Instance "][title*="Child "]').length).toBe(9);
+    expect([...document.querySelectorAll('span[title^="Instance "]')].map((s) => s.textContent).filter((t) => /^i\d$/.test(t ?? ''))).toEqual(
+      ['i1', 'i1', 'i2'],
+    );
+
+    await open('Child cursors');
+    expect(text()).toContain('GV$SQL · in 2 of 3 instances · 9 child cursors');
+    const rows = [...document.querySelectorAll('tbody')][0].querySelectorAll('tr');
+    expect([...rows].map((r) => `${r.children[0].textContent}/${r.children[1].textContent}`)).toEqual(
+      ['1/Child 0', '1/Child 1', '1/Child 2', '1/Child 3', '1/Child 4', '1/Child 5', '1/Child 6', '2/Child 0', '2/Child 1'],
+    );
+    // Child 0 exists on both instances: opening one leaves the other closed.
+    const toggles = [...document.querySelectorAll<HTMLButtonElement>('td button[aria-expanded]')];
+    await act(async () => {
+      click(toggles[7]);
+    });
+    expect(toggles.map((b) => b.getAttribute('aria-expanded') === 'true')).toEqual(
+      [false, false, false, false, false, false, false, true, false],
+    );
+    expect(text()).toContain('Child 2/1');
   });
 
   it('says so when the bind values were left out', async () => {
