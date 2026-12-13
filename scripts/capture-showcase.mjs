@@ -13,6 +13,8 @@
 //   3. Run:  node scripts/capture-showcase.mjs [appBaseUrl] [cdpPort] [outDir] [only]
 //      e.g.  node scripts/capture-showcase.mjs http://localhost:5173 9222 site/assets
 //            node scripts/capture-showcase.mjs http://localhost:5173 9222 site/assets flame
+//      A static shot also runs from the single-file build, with no dev server:
+//            node scripts/capture-showcase.mjs file://$PWD/dist-single/index.html 9222 site/assets diagnostics
 //
 // GIFs are recorded at a 1280x800 viewport (dark theme) with a synthetic
 // cursor overlay, then encoded with ffmpeg (palettegen/paletteuse, 1000px
@@ -25,6 +27,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const BASE = (process.argv[2] || 'http://localhost:5173').replace(/\/$/, '');
+// A dev-server base gets a trailing slash; a single-file build (file:///…/dist-single/index.html) takes the query as is.
+const APP = /\.html$/.test(BASE) ? BASE : `${BASE}/`;
 const CDP_PORT = Number(process.argv[3] || 9222);
 const OUT_DIR = process.argv[4] || 'site/assets';
 const ONLY = process.argv[5] || null;
@@ -378,10 +382,10 @@ const SHOTS = {
   async explore() {
     // A previous shot's autosaved session would skip the empty start screen.
     // Leave the app (it re-saves on unload) via a same-origin static file, then clear the key.
-    await cdp.send('Page.navigate', { url: `${BASE}/vite.svg` });
+    await cdp.send('Page.navigate', { url: `${APP}vite.svg` });
     await sleep(800);
     await evaluate(`localStorage.removeItem('oraplanviz.session.v1')`);
-    await goto(`${BASE}/`, { waitNodes: false, settle: 600 });
+    await goto(`${APP}`, { waitNodes: false, settle: 600 });
     const planText = fs.readFileSync(path.join('src/examples', '22-sql_monitor-Cardinality Trap (NL).txt'), 'utf8');
     const rec = new Recorder('explore');
     await rec.start();
@@ -420,7 +424,7 @@ const SHOTS = {
 
   // 2. Hotspots + cardinality mismatch drill-down
   async hotspots() {
-    await goto(`${BASE}/?example=22&view=hierarchical`);
+    await goto(`${APP}?example=22&view=hierarchical`);
     await verify(`[...document.querySelectorAll('span,h4')].some(el => el.textContent.trim() === 'Hotspots')`, 'Hotspots panel visible');
     await screenshot('hotspot.png');
     const rec = new Recorder('hotspots');
@@ -453,7 +457,7 @@ const SHOTS = {
   // 3. Compare two plans (before / after)
   async compare() {
     await setViewport(1680, 900);
-    await goto(`${BASE}/?example=27&view=hierarchical`);
+    await goto(`${APP}?example=27&view=hierarchical`);
     const rec = new Recorder('compare');
     await rec.start();
     await sleep(900);
@@ -492,7 +496,7 @@ const SHOTS = {
   // 4. Flame graph: metric toggle + zoom
   async flame() {
     await setSettings({ flameMetric: 'cost' });
-    await goto(`${BASE}/?example=18&view=flame`, { waitNodes: false, filterPanel: true });
+    await goto(`${APP}?example=18&view=flame`, { waitNodes: false, filterPanel: true });
     await waitFor(`document.querySelectorAll('svg rect').length > 5`, { label: 'flame rects' });
     await sleep(800);
     const rec = new Recorder('flame');
@@ -526,7 +530,7 @@ const SHOTS = {
 
   // 5. Sankey with metric toggle
   async sankey() {
-    await goto(`${BASE}/?example=21&view=sankey`, { waitNodes: false, filterPanel: true });
+    await goto(`${APP}?example=21&view=sankey`, { waitNodes: false, filterPanel: true });
     await waitFor(`document.querySelectorAll('svg path').length > 5`, { label: 'sankey paths' });
     await sleep(1000);
     await screenshot('sankey.png');
@@ -547,7 +551,7 @@ const SHOTS = {
 
   // 6. Annotate (note + highlight) and share via URL
   async annotate() {
-    await goto(`${BASE}/?example=02&view=hierarchical`);
+    await goto(`${APP}?example=02&view=hierarchical`);
     const rec = new Recorder('annotate');
     await rec.start();
     await sleep(800);
@@ -580,20 +584,28 @@ const SHOTS = {
 
   // 7. Hero screenshot (static)
   async hero() {
-    await goto(`${BASE}/?example=21&view=hierarchical`, { filterPanel: true });
+    await goto(`${APP}?example=21&view=hierarchical`, { filterPanel: true });
     await verify(`document.documentElement.classList.contains('dark')`, 'dark theme active');
     await screenshot('hero.png');
   },
 
   // 8. Experimental: timeline Gantt (static)
   async timeline() {
-    await goto(`${BASE}/?example=23&view=hierarchical`);
+    await goto(`${APP}?example=23&view=hierarchical`);
     await clickEl(btnByText('Experimental'), { label: 'Experimental tab' });
     await sleep(600);
     const tl = await rectOf(btnByText('Timeline'));
     if (tl) await clickAt(tl.cx, tl.cy);
     await sleep(1500);
     await screenshot('timeline.png');
+  },
+
+  // 9. Diagnostics summary: AWR history per plan and the shared pool (static)
+  async diagnostics() {
+    await goto(`${APP}?example=30&view=diagnostics`, { waitNodes: false });
+    await waitFor(`document.body.innerText.includes('AWR history')`, { label: 'diagnostics summary' });
+    await sleep(600);
+    await screenshot('diagnostics.png');
   },
 };
 
@@ -605,7 +617,7 @@ async function main() {
   await setScale(1);
 
   // Initial navigation (plain): gives us a same-origin page so localStorage is reachable.
-  await cdp.send('Page.navigate', { url: `${BASE}/` });
+  await cdp.send('Page.navigate', { url: `${APP}` });
   await waitFor(`document.readyState === 'complete' && !!document.querySelector('#root > *')`, { label: 'app mount' });
   await evaluate(`localStorage.setItem('theme', 'dark')`);
 
