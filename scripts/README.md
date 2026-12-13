@@ -131,12 +131,18 @@ SQL> @plan_to_json.sql an05rsj1up1k5 "" AWR [<plan_hash_value>]
 -- Plan only: NOMETA in place of any optional argument
 SQL> @plan_to_json.sql an05rsj1up1k5 NOMETA
 SQL> @plan_to_json.sql an05rsj1up1k5 "" AWR NOMETA
+
+-- Metadata without bind values: NOBINDS, same placement rule
+SQL> @plan_to_json.sql an05rsj1up1k5 NOBINDS
 ```
 
 **Arguments:** `sql_id`, `child_number`, `source` and `sql_exec_id` /
 `plan_hash_value` work exactly as in [plan_to_url.sql](#plan_to_urlsql),
-plus the optional `NOMETA` keyword. To skip the metadata by default, set
-`DEFINE include_metadata = 'N'` near the top of the script.
+plus the optional `NOMETA` and `NOBINDS` keywords. To skip the metadata by
+default, set `DEFINE include_metadata = 'N'` near the top of the script.
+`NOBINDS` leaves the bind values out of the metadata bundle (see
+[gather_plan_metadata.sql](#gather_plan_metadatasql)); the plan text is not
+changed, so a `CURSOR` plan still prints its Peeked Binds section.
 
 **Differences from plan_to_url.sql:**
 
@@ -195,6 +201,30 @@ SQL> @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"
 
 **Requirements:** Oracle 12.2+, SQL*Plus or SQLcl. The script is read-only
 against the database (it only writes the local spool file).
+
+**What a SQL_ID bundle holds besides object metadata** (bundle version 4):
+
+- `cursors`: the statement's child cursors in this instance's shared pool
+  (`V$SQL`, up to the 100 most recently active), each with its
+  `V$SQL_SHARED_CURSOR` mismatch flags and reasons, peeked binds
+  (`V$SQL_PLAN.OTHER_XML`), captured binds (`V$SQL_BIND_CAPTURE`) and adaptive
+  cursor sharing histogram and selectivity ranges (`V$SQL_CS_*`).
+- `sql_history`: per snapshot, instance and plan hash value from
+  `DBA_HIST_SQLSTAT`, the newest 2000 rows. Needs the Diagnostics Pack and is
+  skipped, with a coverage warning, when `control_management_pack_access`
+  does not include `DIAGNOSTIC`.
+
+The app shows both in the Diagnostics tab: a chart of the history per plan hash
+value and a table of the child cursors with their binds.
+
+**Bind values are application data.** Add the `NOBINDS` keyword in place of
+any optional argument to record bind names, positions and types with every
+value null (`"bind_values_included": false`):
+
+```sql
+SQL> @gather_plan_metadata.sql an05rsj1up1k5 NOBINDS
+SQL> @gather_plan_metadata.sql an05rsj1up1k5 3001234567 my_bundle.json NOBINDS
+```
 
 **Privileges:** The script tries `DBA_*` views first and degrades to `ALL_*`
 on `ORA-00942`. Objects skipped because of insufficient privileges land in

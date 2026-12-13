@@ -75,6 +75,15 @@ export const EXAMPLE_DESCRIPTIONS: Record<string, ExampleDescription> = {
     description: 'A hinted join with a 19c Hint Report: see which hints were used, which Oracle ignored and why, and how much of the plan the hints pinned.',
     view: 'sql',
   },
+  // Real 19c capture (dbmint 19.27, PDB1, 2026-12-13): one bind-variable count over SOE.ORDERS run from
+  // SQL*Plus in ten phases with an AWR snapshot after each. Narrow binds on the index plan, wide binds
+  // on the same plan, a session with optimizer_index_cost_adj = 10000 (full scan), then a session where
+  // adaptive cursor sharing made bind-aware children. Plan: DISPLAY_CURSOR(sql_id, 0, 'ADVANCED ALLSTATS
+  // LAST'); bundle: @gather_plan_metadata.sql 043fkp2jcxrqg "" demo_bundle.json as SYSDBA.
+  '30-dbms_xplan-Plan Flip (SQL history)': {
+    description: 'One statement, two plans, seven child cursors: the AWR history per plan, why the children were not shared and the binds each was built with.',
+    view: 'diagnostics',
+  },
 };
 
 export function getExampleDescription(stem: string): ExampleDescription | undefined {

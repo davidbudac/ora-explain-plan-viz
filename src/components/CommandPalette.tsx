@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, useCallback, type ReactNod
 import { planHasHints } from '../lib/hints';
 import { createPortal } from 'react-dom';
 import { OutlineIcon, ViewIcon } from './viewIcons';
+import { hasSqlDiagnostics } from './diagnostics/DiagnosticsView';
 import { usePlan } from '../hooks/usePlanContext';
 import type { ViewMode, SankeyMetric, NodeIndicatorMetric, ColorScheme, NodeDisplayOptions, FlameMetric } from '../lib/types';
 import type { HighlightStyle } from '../lib/annotations';
@@ -104,6 +105,7 @@ const VIEW_MODE_LABELS: Record<Exclude<ViewMode, 'ai'>, string> = {
   tabular: 'Table',
   text: 'Plan text',
   sql: 'SQL',
+  diagnostics: 'Diagnostics',
   metadata: 'Metadata',
   compare: 'Compare',
   monitor: 'Monitor',
@@ -220,6 +222,7 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
     selectedNodes,
     flameMetric,
     setFlameMetric,
+    metadataBundle,
   } = usePlan();
   const toast = useToast();
   const hasSelection = selectedNodes.length > 0;
@@ -227,6 +230,7 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
   const singleSelectedNodeId = selectedNodes.length === 1 ? selectedNodes[0].id : null;
 
   const anyPlanParsed = plans.some(p => p.parsedPlan);
+  const diagnosticsAvailable = hasSqlDiagnostics(metadataBundle);
   const hasActualStats = parsedPlan?.hasActualStats ?? false;
   const hasAnyInput = plans.some(s => s.rawInput.trim().length > 0);
   const canExportPng = parsedPlan !== null && viewMode === 'hierarchical' && !treeCompareEnabled;
@@ -281,7 +285,7 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
         isActive: () => viewMode === mode,
         isAvailable: () => {
           if (mode === 'compare') return multipleParsedPlans;
-          if (mode === 'sql') return anyPlanParsed;
+          if (mode === 'diagnostics') return diagnosticsAvailable;
           return anyPlanParsed;
         },
       });
@@ -857,7 +861,7 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
     highlightStyle, parsedPlan, visualizationMaximized,
     inputPanelCollapsed, filterPanelCollapsed, detailPanelCollapsed, focusMode,
     hotspotsEnabled, treeCompareEnabled, annotations, anyPlanParsed,
-    hasActualStats, hasAnyInput, canExportPng, multipleParsedPlans,
+    hasActualStats, hasAnyInput, canExportPng, multipleParsedPlans, diagnosticsAvailable,
     setShortcutsOverlayOpen, startWalkthrough,
     densitySelection, applyDensityPreset,
     setViewMode, setTheme, setColorScheme, setPalette, setFilters, setSankeyMetric,

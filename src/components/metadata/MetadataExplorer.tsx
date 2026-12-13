@@ -16,7 +16,7 @@ interface MetadataExplorerProps {
  * tab case.
  */
 export function MetadataExplorer({ bundle }: MetadataExplorerProps) {
-  const { metadataSelectedKey: selectedKey, setMetadataSelectedKey: setSelectedKey } = usePlan();
+  const { metadataSelectedKey: selectedKey, setMetadataSelectedKey: setSelectedKey, setViewMode } = usePlan();
 
   const selected = selectedKey ? bundle.objects[selectedKey] : null;
 
@@ -25,7 +25,7 @@ export function MetadataExplorer({ bundle }: MetadataExplorerProps) {
       <ObjectListSidebar bundle={bundle} selectedKey={selectedKey} onSelect={setSelectedKey} />
       <div className="flex-1 min-w-0 overflow-y-auto bg-slate-50 dark:bg-slate-950">
         {!selected ? (
-          <BundleOverview bundle={bundle} />
+          <BundleOverview bundle={bundle} onOpenDiagnostics={() => setViewMode('diagnostics')} />
         ) : selected.type === 'TABLE' ? (
           <TableObjectDetail
             objectKey={selectedKey as string}

@@ -12,6 +12,219 @@ export interface MetadataBundle {
   optimizer_env?: OptimizerEnvParam[];
   /** v2: SQL plan management objects (baselines/profiles/patches/directives) tied to the SQL_ID. */
   sql_management?: SqlManagement;
+  /**
+   * v4: AWR history of the statement, every plan it ran with. `null` when the gather skipped
+   * it (no Diagnostics Pack, no privilege); absent in LIST mode and from CDB$ROOT.
+   */
+  sql_history?: SqlHistory | null;
+  /** v4: the statement's child cursors in the shared pool. `null` when V$SQL was not readable. */
+  cursors?: SqlCursors | null;
+}
+
+/**
+ * DBA_HIST_SQLSTAT, one row per snapshot × instance × plan hash value, oldest first. Columnar:
+ * `rows[i][j]` is the value of `columns[j]`; read it through {@link sqlHistoryRows}. Statistics
+ * are the deltas of that snapshot interval, times in microseconds. A statement AWR never
+ * captured (it was not among the top SQL) has no rows.
+ */
+export interface SqlHistory {
+  source: string;
+  /** The AWR DBID the rows come from (one is chosen when the container has several). */
+  dbid: number | null;
+  snap_interval_minutes: number | null;
+  retention_days: number | null;
+  /** True when older rows were dropped to keep the bundle small. */
+  truncated: boolean;
+  columns: string[];
+  rows: (number | string | null)[][];
+}
+
+/** One {@link SqlHistory} row as an object. A column the gather did not emit is `null`. */
+export interface SqlHistoryRow {
+  snap_id: number | null;
+  instance_number: number | null;
+  begin_time: string | null;
+  end_time: string | null;
+  plan_hash_value: number | null;
+  executions: number | null;
+  elapsed_us: number | null;
+  cpu_us: number | null;
+  buffer_gets: number | null;
+  disk_reads: number | null;
+  rows_processed: number | null;
+  io_wait_us: number | null;
+  cluster_wait_us: number | null;
+  application_wait_us: number | null;
+  concurrency_wait_us: number | null;
+  parse_calls: number | null;
+  fetches: number | null;
+  end_of_fetch_count: number | null;
+  px_servers_executions: number | null;
+  physical_read_bytes: number | null;
+  physical_write_bytes: number | null;
+  loads: number | null;
+  invalidations: number | null;
+  version_count: number | null;
+  optimizer_cost: number | null;
+  sql_profile: string | null;
+  parsing_schema_name: string | null;
+}
+
+const SQL_HISTORY_TEXT_COLUMNS = ['begin_time', 'end_time', 'sql_profile', 'parsing_schema_name'] as const;
+const SQL_HISTORY_NUMBER_COLUMNS = [
+  'snap_id', 'instance_number', 'plan_hash_value', 'executions', 'elapsed_us', 'cpu_us',
+  'buffer_gets', 'disk_reads', 'rows_processed', 'io_wait_us', 'cluster_wait_us',
+  'application_wait_us', 'concurrency_wait_us', 'parse_calls', 'fetches', 'end_of_fetch_count',
+  'px_servers_executions', 'physical_read_bytes', 'physical_write_bytes', 'loads',
+  'invalidations', 'version_count', 'optimizer_cost',
+] as const;
+
+/**
+ * The history's rows as objects, matched by column name so a bundle with extra, missing or
+ * reordered columns still reads. A value of the wrong type becomes `null`.
+ */
+export function sqlHistoryRows(history: SqlHistory | null | undefined): SqlHistoryRow[] {
+  if (!history || !Array.isArray(history.columns) || !Array.isArray(history.rows)) return [];
+  const at = new Map(history.columns.map((name, i) => [name, i]));
+  return history.rows.filter(Array.isArray).map((row) => {
+    const value = (name: string) => {
+      const i = at.get(name);
+      return i === undefined ? null : row[i];
+    };
+    const out = {} as SqlHistoryRow;
+    for (const name of SQL_HISTORY_NUMBER_COLUMNS) {
+      const v = value(name);
+      out[name] = typeof v === 'number' ? v : null;
+    }
+    for (const name of SQL_HISTORY_TEXT_COLUMNS) {
+      const v = value(name);
+      out[name] = typeof v === 'string' ? v : null;
+    }
+    return out;
+  });
+}
+
+export interface SqlCursors {
+  /** Number of child cursors in V$SQL (this instance only). */
+  version_count: number;
+  /** True when only the most recently active children are listed. */
+  truncated: boolean;
+  /**
+   * False when the bind values were left out (the gather's NOBINDS keyword, or a share link):
+   * every bind `value` is then `null` whatever the bind held.
+   */
+  bind_values_included?: boolean;
+  children: SqlChildCursor[];
+}
+
+/**
+ * A copy of a bundle with every bind value nulled and `bind_values_included` false; binds keep
+ * their name, position and type. Returns the input itself when it holds no bind value. Takes
+ * `unknown` because share payloads and saved sessions carry bundles untyped.
+ */
+export function withoutBindValues(bundle: unknown): unknown {
+  if (typeof bundle !== 'object' || bundle === null) return bundle;
+  const cursors = (bundle as { cursors?: unknown }).cursors;
+  if (typeof cursors !== 'object' || cursors === null) return bundle;
+  const children = (cursors as { children?: unknown }).children;
+  if (!Array.isArray(children)) return bundle;
+
+  let removed = false;
+  const strip = (binds: unknown): unknown => {
+    if (!Array.isArray(binds)) return binds;
+    return binds.map((bind: unknown) => {
+      if (typeof bind !== 'object' || bind === null) return bind;
+      const value = (bind as { value?: unknown }).value;
+      if (value === null || value === undefined) return bind;
+      removed = true;
+      return { ...bind, value: null };
+    });
+  };
+  const stripped = children.map((child: unknown) => {
+    if (typeof child !== 'object' || child === null) return child;
+    const c = child as { peeked_binds?: unknown; captured_binds?: unknown };
+    return { ...c, peeked_binds: strip(c.peeked_binds), captured_binds: strip(c.captured_binds) };
+  });
+  if (!removed) return bundle;
+  return { ...bundle, cursors: { ...cursors, bind_values_included: false, children: stripped } };
+}
+
+/** One V$SQL child cursor. Statistics are cumulative since the child was loaded; times in microseconds. */
+export interface SqlChildCursor {
+  child_number: number;
+  plan_hash_value: number | null;
+  full_plan_hash_value?: number | null;
+  executions: number | null;
+  elapsed_us: number | null;
+  cpu_us: number | null;
+  buffer_gets: number | null;
+  disk_reads: number | null;
+  rows_processed: number | null;
+  parse_calls?: number | null;
+  fetches?: number | null;
+  end_of_fetch_count?: number | null;
+  loads?: number | null;
+  invalidations?: number | null;
+  px_servers_executions?: number | null;
+  io_wait_us?: number | null;
+  concurrency_wait_us?: number | null;
+  application_wait_us?: number | null;
+  cluster_wait_us?: number | null;
+  physical_read_bytes?: number | null;
+  sharable_mem?: number | null;
+  first_load_time?: string | null;
+  last_load_time?: string | null;
+  last_active_time?: string | null;
+  is_bind_sensitive?: boolean | null;
+  is_bind_aware?: boolean | null;
+  /** False once adaptive cursor sharing has replaced this child: it is no longer used. */
+  is_shareable?: boolean | null;
+  is_obsolete?: boolean | null;
+  is_reoptimizable?: boolean | null;
+  /** `null` for a plan that is not adaptive. */
+  is_resolved_adaptive_plan?: boolean | null;
+  sql_profile?: string | null;
+  sql_patch?: string | null;
+  sql_plan_baseline?: string | null;
+  parsing_schema_name?: string | null;
+  optimizer_mode?: string | null;
+  optimizer_cost?: number | null;
+  optimizer_env_hash_value?: number | null;
+  object_status?: string | null;
+  /**
+   * V$SQL_SHARED_CURSOR columns set to Y for this child: why it could not share an older child
+   * (`OPTIMIZER_MISMATCH`, `BIND_EQUIV_FAILURE`, …).
+   */
+  mismatches?: string[];
+  /**
+   * `<reason>` texts of V$SQL_SHARED_CURSOR.REASON (`Bind mismatch(33)`, …). Oracle records these
+   * on the child a later parse failed to share: they explain the *next* child, not this one.
+   */
+  reasons?: string[];
+  /** Bind values the optimizer peeked when it built this child's plan (V$SQL_PLAN.OTHER_XML). */
+  peeked_binds?: SqlBindValue[];
+  /** Bind values last sampled for this child (V$SQL_BIND_CAPTURE): not necessarily a slow run's. */
+  captured_binds?: SqlCapturedBind[];
+  /** Adaptive cursor sharing: executions per rows-processed bucket (V$SQL_CS_HISTOGRAM). */
+  cs_histogram?: { bucket: number; count: number }[];
+  /** Adaptive cursor sharing: the selectivity range this child covers, per bind predicate. */
+  cs_selectivity?: { predicate: string; range_id: number; low: number | null; high: number | null }[];
+}
+
+/**
+ * A bind value, as text. Dates and timestamps are ISO (`2015-06-15T13:14:15`); a type the gather
+ * cannot decode keeps its raw hex. Long values are clipped. `null` for a NULL bind.
+ */
+export interface SqlBindValue {
+  name: string;
+  position: number;
+  datatype: string;
+  value: string | null;
+}
+
+export interface SqlCapturedBind extends SqlBindValue {
+  captured: boolean | null;
+  captured_at: string | null;
 }
 
 export interface SystemParams {
@@ -392,7 +605,7 @@ export function emptyBundleWarning(bundle: MetadataBundle): string | null {
     : 'Bundle contains no objects — the SQL_ID may have aged out of the cursor cache and AWR when the script ran.';
 }
 
-export const SUPPORTED_BUNDLE_VERSIONS = [1, 2, 3];
+export const SUPPORTED_BUNDLE_VERSIONS = [1, 2, 3, 4];
 
 export function parseBundle(input: string): MetadataBundle {
   let parsed: unknown;

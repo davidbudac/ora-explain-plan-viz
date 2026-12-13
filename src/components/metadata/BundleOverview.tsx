@@ -13,7 +13,14 @@ function KV({ label, value }: { label: string; value?: string | number | null })
 }
 
 /** Landing pane for the metadata explorer: bundle-wide cards, no single object selected. */
-export function BundleOverview({ bundle }: { bundle: MetadataBundle }) {
+export function BundleOverview({
+  bundle,
+  onOpenDiagnostics,
+}: {
+  bundle: MetadataBundle;
+  /** Shown as a link when the bundle also holds the statement's history or child cursors. */
+  onOpenDiagnostics?: () => void;
+}) {
   const objects = Object.values(bundle.objects);
   const tableCount = objects.filter((o) => o.type === 'TABLE').length;
   const indexCount = objects.filter((o) => o.type === 'INDEX').length;
@@ -37,6 +44,19 @@ export function BundleOverview({ bundle }: { bundle: MetadataBundle }) {
         <KV label="Objects" value={`${tableCount} tables, ${indexCount} indexes`} />
         <KV label="Bundle version" value={bundle.version} />
       </Card>
+
+      {onOpenDiagnostics && (bundle.sql_history || bundle.cursors) && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">
+          <span>This bundle also holds the statement's AWR history and child cursors.</span>
+          <button
+            type="button"
+            onClick={onOpenDiagnostics}
+            className="shrink-0 font-medium text-blue-600 dark:text-blue-400 hover:underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+          >
+            Open Diagnostics
+          </button>
+        </div>
+      )}
 
       {bundle.system_params && (
         <Card title="System parameters">

@@ -3,6 +3,7 @@ import { usePlan } from '../hooks/usePlanContext';
 import { PlanTabs } from './PlanTabs';
 import type { ViewMode } from '../lib/types';
 import { ViewIcon } from './viewIcons';
+import { hasSqlDiagnostics } from './diagnostics/DiagnosticsView';
 import { FOCUS_RING, FOCUS_RING_INSET, useMenuKeyboard } from './ui';
 import { computeTopBarLayout, type TitleMode, type TopBarLayout } from '../lib/topBarLayout';
 import { resetTopBarMode, setTopBarMode, TOP_BAR_LABEL_ATTR, useTopBarMode } from '../hooks/useTopBarMode';
@@ -14,6 +15,7 @@ const tabs: { id: ViewMode; label: string }[] = [
   { id: 'sankey', label: 'Sankey' },
   { id: 'text', label: 'Plan text' },
   { id: 'sql', label: 'SQL' },
+  { id: 'diagnostics', label: 'Diagnostics' },
   { id: 'metadata', label: 'Metadata' },
   { id: 'monitor', label: 'Monitor' },
   { id: 'experimental', label: 'Experimental' },
@@ -201,7 +203,7 @@ function measureTopBar(wrap: HTMLElement, list: HTMLElement): TopBarLayout | nul
  * out in `lib/topBarLayout.ts`).
  */
 export function ViewTabStrip() {
-  const { viewMode, setViewMode, parsedPlan, plans } = usePlan();
+  const { viewMode, setViewMode, parsedPlan, plans, metadataBundle } = usePlan();
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -221,6 +223,8 @@ export function ViewTabStrip() {
   const availableTabs = tabs.filter((tab) => {
     if (tab.id === 'sql') return Boolean(parsedPlan?.sqlText);
     if (tab.id === 'monitor') return parsedPlan?.source === 'sql_monitor_xml';
+    // Only a bundle gathered for a SQL_ID has the statement's history and child cursors.
+    if (tab.id === 'diagnostics') return hasSqlDiagnostics(metadataBundle);
     // Comparing needs two parsed plans; don't offer the tab before then.
     if (tab.id === 'compare') return compareEnabled;
     return true;

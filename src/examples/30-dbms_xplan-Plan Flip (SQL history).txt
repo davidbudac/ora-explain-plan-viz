@@ -1,0 +1,69 @@
+SQL_ID  043fkp2jcxrqg, child number 0
+-------------------------------------
+select /* planviz_demo */ count(*), sum(order_total), max(order_date)
+from orders where warehouse_id between :w1 and :w2
+
+Plan hash value: 2051936278
+
+----------------------------------------------------------------------------------------------------------------------------------
+| Id  | Operation                                    | Name             | E-Rows |E-Bytes| Cost (%CPU)| E-Time   | Pstart| Pstop |
+----------------------------------------------------------------------------------------------------------------------------------
+|   0 | SELECT STATEMENT                             |                  |        |       |  3237 (100)|          |       |       |
+|   1 |  SORT AGGREGATE                              |                  |      1 |    20 |            |          |       |       |
+|*  2 |   FILTER                                     |                  |        |       |            |          |       |       |
+|   3 |    TABLE ACCESS BY GLOBAL INDEX ROWID BATCHED| ORDERS           |   1623 | 32460 |  3237   (1)| 00:00:01 | ROWID | ROWID |
+|*  4 |     INDEX RANGE SCAN                         | ORD_WAREHOUSE_IX |   3246 |       |    13   (0)| 00:00:01 |       |       |
+----------------------------------------------------------------------------------------------------------------------------------
+
+Query Block Name / Object Alias (identified by operation id):
+-------------------------------------------------------------
+
+   1 - SEL$1
+   3 - SEL$1 / ORDERS@SEL$1
+   4 - SEL$1 / ORDERS@SEL$1
+
+Outline Data
+-------------
+
+  /*+
+      BEGIN_OUTLINE_DATA
+      IGNORE_OPTIM_EMBEDDED_HINTS
+      OPTIMIZER_FEATURES_ENABLE('19.1.0')
+      DB_VERSION('19.1.0')
+      ALL_ROWS
+      OUTLINE_LEAF(@"SEL$1")
+      INDEX_RS_ASC(@"SEL$1" "ORDERS"@"SEL$1" ("ORDERS"."WAREHOUSE_ID" "ORDERS"."ORDER_STATUS"))
+      BATCH_TABLE_ACCESS_BY_ROWID(@"SEL$1" "ORDERS"@"SEL$1")
+      END_OUTLINE_DATA
+  */
+
+Peeked Binds (identified by position):
+--------------------------------------
+
+   1 - :1 (NUMBER): 138
+   2 - :2 (NUMBER): 138
+
+Predicate Information (identified by operation id):
+---------------------------------------------------
+
+   2 - filter(:W2>=:W1)
+   4 - access("WAREHOUSE_ID">=:W1 AND "WAREHOUSE_ID"<=:W2)
+
+Column Projection Information (identified by operation id):
+-----------------------------------------------------------
+
+   1 - (#keys=0) COUNT(*)[22], SUM("ORDER_TOTAL")[22], MAX("ORDER_DATE")[11]
+   2 - "ORDER_DATE"[TIMESTAMP WITH LOCAL TIME ZONE,11], "ORDER_TOTAL"[NUMBER,22]
+   3 - "ORDER_DATE"[TIMESTAMP WITH LOCAL TIME ZONE,11], "ORDER_TOTAL"[NUMBER,22]
+   4 - "ORDERS".ROWID[ROWID,10]
+
+Note
+-----
+   - Warning: basic plan statistics not available. These are only collected when:
+       * hint 'gather_plan_statistics' is used for the statement or
+       * parameter 'statistics_level' is set to 'ALL', at session or system level
+
+Query Block Registry:
+---------------------
+
+  <q o="2" f="y"><n><![CDATA[SEL$1]]></n><f><h><t><![CDATA[ORDERS]]></t><s><![CDATA[SEL$1]]></s></h></f></q>

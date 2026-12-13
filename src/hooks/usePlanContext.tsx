@@ -309,6 +309,8 @@ function parseViewModeFromUrlParam(rawValue: string): ViewMode | null {
       return 'sql';
     case 'monitor':
       return 'monitor';
+    case 'diagnostics':
+      return 'diagnostics';
     case 'experimental':
     case 'lab':
       return 'experimental';
