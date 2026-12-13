@@ -853,9 +853,10 @@ SQL&gt; @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"</code></pre
         <li><strong>Open <em>Diagnostics</em></strong> in the top bar and read the chips.</li>
       </ol>
       <p>
-        The AWR history needs the Diagnostics Pack; the child cursors need read access to <code>V$SQL</code>. A bundle
-        gathered for an object list (<code>LIST</code>) has neither, and the
-        <a href="#db-connector">database connector</a> does not gather them yet: run the script for those.
+        No SQL*Plus at hand? A plan loaded through the <a href="#db-connector">database connector</a> (0.2.1 or
+        later) with <em>Attach DB metadata</em> checked comes with the same bundle. The AWR history needs the
+        Diagnostics Pack; the child cursors need read access to <code>V$SQL</code>. A bundle gathered for an object
+        list (<code>LIST</code>) has neither.
       </p>
 
       <h3>Where to look</h3>
@@ -1081,7 +1082,7 @@ oraplanviz-agent --allow-origin http://localhost:8081</code></pre>
         <li><strong>Open DB Connect</strong> from the top bar, or from the command palette (<em>Connect to database…</em>). <strong>Step 1, Start the connector</strong>, shows the install and start commands and turns green on its own as soon as the app finds the connector.</li>
         <li><strong>Step 2, Paste the access token</strong> from the banner. It is verified automatically.</li>
         <li><strong>Step 3, Connect to your database.</strong> Enter the DSN (<code>host:1521/service_name</code>), user and password. This step is skipped if you started the connector with <code>--dsn</code> and <code>--user</code>.</li>
-        <li><strong>Step 4, Pick a statement.</strong> Use the <em>Recent statements</em> tab (from the cursor cache or SQL Monitor) or the <em>By SQL ID</em> tab (source: cursor, monitor or AWR). Leave <em>Attach DB metadata</em> checked to also fetch table, index and column statistics. The plan then renders like any pasted plan; if the metadata gather fails you still get the plan, with a notice.</li>
+        <li><strong>Step 4, Pick a statement.</strong> Use the <em>Recent statements</em> tab (from the cursor cache or SQL Monitor) or the <em>By SQL ID</em> tab (source: cursor, monitor or AWR). Leave <em>Attach DB metadata</em> checked to also fetch table, index and column statistics and, from connector 0.2.1 on, the statement's AWR history and child cursors for the <a href="#diagnostics">Diagnostics</a> tab. The plan then renders like any pasted plan; if the metadata gather fails you still get the plan, with a notice.</li>
       </ol>
       <p>There is also a collapsed, optional <em>Test connection for AI scripts</em> section. It opens a separate session to a scratch schema; AI-proposed scripts only run there after you approve each one.</p>
 
@@ -1250,7 +1251,7 @@ oraplanviz-agent --allow-origin http://localhost:8081</code></pre>
       <p>They need a SQL Monitor XML report. The timeline additionally needs the report's activity detail, which is present with <code>report_level =&gt; 'ALL'</code>.</p>
 
       <h4>The Diagnostics tab is missing</h4>
-      <p>It needs a bundle gathered for a SQL ID with the current <code>gather_plan_metadata.sql</code> or <code>plan_to_json.sql</code>. A bundle from an older copy of the script, from an object list (<code>LIST</code>) or from the database connector does not carry the statement's history and cursors. Neither does one gathered with no Diagnostics Pack and no read access to <code>V$SQL</code>: the tab needs at least one of the two. See <a href="#diagnostics">Statement diagnostics</a>.</p>
+      <p>It needs a bundle gathered for a SQL ID with the current <code>gather_plan_metadata.sql</code> or <code>plan_to_json.sql</code>, or a plan loaded through the database connector (0.2.1 or later) with <em>Attach DB metadata</em> checked. A bundle from an older copy of the script, from an object list (<code>LIST</code>) or from a database connector older than 0.2.1 does not carry the statement's history and cursors. Neither does one gathered with no Diagnostics Pack and no read access to <code>V$SQL</code>: the tab needs at least one of the two. See <a href="#diagnostics">Statement diagnostics</a>.</p>
 
       <h4>Share link doesn't open / "corrupt or truncated"</h4>
       <p>The URL was cut by a chat client or email. Send the link as plain text, or fall back to the saved-JSON export. Very large reports may not fit a URL at all. A link that holds no readable plan never replaces your workspace: the app brings back your autosaved session and says why the link failed.</p>
