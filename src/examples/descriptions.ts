@@ -83,6 +83,7 @@ export const EXAMPLE_DESCRIPTIONS: Record<string, ExampleDescription> = {
   '30-dbms_xplan-Plan Flip (SQL history)': {
     description: 'One statement, two plans, seven child cursors: the AWR history per plan, why the children were not shared and the binds each was built with.',
     view: 'diagnostics',
+    featured: true,
   },
 };
 

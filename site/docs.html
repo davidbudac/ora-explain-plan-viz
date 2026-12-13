@@ -234,7 +234,7 @@
       <h3>4. Switch views</h3>
       <p>
         The view tabs in the top bar switch between Tree, Tabular, Sankey, Plan text, SQL, and
-        (depending on the loaded format) Metadata, Monitor and Experimental. Switching never re-parses
+        (depending on what is loaded) Metadata, Diagnostics, Monitor and Experimental. Switching never re-parses
         the plan, so it is instant. Details in <a href="#views">Views</a>.
       </p>
 
@@ -835,6 +835,42 @@ SQL&gt; @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"</code></pre
         overview links to it. The tab stays hidden for a plan without that data. The
         <a data-app-link data-app-query="?example=30" href="#">Plan Flip (SQL history)</a> example opens on it.
       </p>
+      <div class="shot"><img src="assets/diagnostics.png" alt="Diagnostics summary: chips for a slower plan and plan changes, AWR elapsed time per plan, and the child cursors in the shared pool grouped by plan" loading="lazy" /></div>
+
+      <h3>Get it for your statement</h3>
+      <ol>
+        <li>
+          <strong>Gather.</strong> In SQL*Plus or SQLcl, on the database that runs the statement:
+          <code>@plan_to_json.sql &lt;sql_id&gt;</code> prints the plan and its bundle as one JSON. With the plan
+          already in the app, <code>@gather_plan_metadata.sql &lt;sql_id&gt;</code> writes the bundle alone
+          (<code>bundle.json</code>); <em>Gather script</em> in the app gives you that script with the SQL ID filled in.
+        </li>
+        <li>
+          <strong>Load.</strong> Paste the <code>plan_to_json.sql</code> output into the input box: the plan opens with
+          the bundle attached. A <code>bundle.json</code> goes onto a loaded plan of the same SQL ID: drop it on the
+          app or paste it (see <a href="#metadata">Schema metadata</a>, step 2).
+        </li>
+        <li><strong>Open <em>Diagnostics</em></strong> in the top bar and read the chips.</li>
+      </ol>
+      <p>
+        The AWR history needs the Diagnostics Pack; the child cursors need read access to <code>V$SQL</code>. A bundle
+        gathered for an object list (<code>LIST</code>) has neither, and the
+        <a href="#db-connector">database connector</a> does not gather them yet: run the script for those.
+      </p>
+
+      <h3>Where to look</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Question</th><th>Chip</th><th>Then open</th></tr></thead>
+        <tbody>
+          <tr><td>It was fast last week. Did the plan change?</td><td><em>Plan changes</em>, <em>Slower plan</em>, or <em>One plan throughout</em> when it did not</td><td><em>Performance history</em>: one line per plan, a dashed line where the plan that took most of the time changed.</td></tr>
+          <tr><td>Same plan, sometimes fast and sometimes slow?</td><td><em>Same plan, spread</em></td><td><em>Performance history</em>, measure <em>Rows</em> or <em>Buffer gets</em>: whether the work per execution moved with the time.</td></tr>
+          <tr><td>Do different bind values get different plans?</td><td><em>Bind-aware</em>, <em>Plans in shared pool</em></td><td><em>Child cursors</em> → <em>Peeked bind values by child</em>.</td></tr>
+          <tr><td>Why so many child cursors?</td><td><em>Child cursors</em>, <em>Not shared</em></td><td><em>Child cursors</em>: the reason on each child, explained when you open it.</td></tr>
+          <tr><td>Slow on one RAC node only?</td><td><em>Plans differ by instance</em>, <em>In shared pool</em></td><td><em>Child cursors</em>, column <em>Inst</em>.</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>The three sections</h3>
       <ul>
         <li>
           <strong>Summary</strong> is built to be read at a glance. A row of chips names what stands out with the number
@@ -1212,6 +1248,9 @@ oraplanviz-agent --allow-origin http://localhost:8081</code></pre>
 
       <h4>The Monitor or Experimental tab is missing</h4>
       <p>They need a SQL Monitor XML report. The timeline additionally needs the report's activity detail, which is present with <code>report_level =&gt; 'ALL'</code>.</p>
+
+      <h4>The Diagnostics tab is missing</h4>
+      <p>It needs a bundle gathered for a SQL ID with the current <code>gather_plan_metadata.sql</code> or <code>plan_to_json.sql</code>. A bundle from an older copy of the script, from an object list (<code>LIST</code>) or from the database connector does not carry the statement's history and cursors. Neither does one gathered with no Diagnostics Pack and no read access to <code>V$SQL</code>: the tab needs at least one of the two. See <a href="#diagnostics">Statement diagnostics</a>.</p>
 
       <h4>Share link doesn't open / "corrupt or truncated"</h4>
       <p>The URL was cut by a chat client or email. Send the link as plain text, or fall back to the saved-JSON export. Very large reports may not fit a URL at all. A link that holds no readable plan never replaces your workspace: the app brings back your autosaved session and says why the link failed.</p>

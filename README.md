@@ -81,9 +81,20 @@ A plan doesn't say whether stats were stale, which columns have histograms or wh
 - the details panel shows the object and column statistics next to the predicates
 - the Metadata tab browses the tables, indexes and columns, and pops out into its own window
 - the advisor rules that need schema data (unused index, stats issues, function on an indexed column) switch on
-- a bundle gathered for a SQL ID adds a Diagnostics tab: the statement's AWR history per plan hash value and its child cursors, with why they were not shared and the binds each was built with (*Plan Flip (SQL history)* example)
 
 Get a bundle from `plan_to_json.sql`, from the DB connector, or from [`scripts/gather_plan_metadata.sql`](scripts/README.md#gather_plan_metadatasql). The app's *Gather script* button fills in the SQL ID for you. The *Cardinality Trap (NL)* and *Partition Range Iterator* examples come with a bundle attached.
+
+## Statement diagnostics
+
+A plan is one execution. A bundle gathered for a SQL ID also records the statement over time, and the app shows it in a **Diagnostics** tab:
+
+- AWR history per plan hash value: which plan ran when, where it changed, and how much slower one plan is than another
+- the child cursors in the shared pool (on RAC, of every instance): why each was not shared, the binds it was built with, adaptive cursor sharing ranges
+- chips for what stands out, such as *Slower plan 4.5×*, *Plan changes 2* or *Bind-aware 4 of 7*
+
+[![Diagnostics summary for one SQL ID](site/assets/diagnostics.png)](https://davidbudac.github.io/ora-explain-plan-viz/?example=30)
+
+To get it: run `@plan_to_json.sql <sql_id>` and paste its output into the app, or load the plan and drop the `bundle.json` from `@gather_plan_metadata.sql <sql_id>` onto it. Then open *Diagnostics*. The AWR history needs the Diagnostics Pack; the tab shows when the bundle holds the history or the cursors. Try it with the [*Plan Flip (SQL history)* example](https://davidbudac.github.io/ora-explain-plan-viz/?example=30); details in the [site docs](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html#diagnostics).
 
 ## What you can do with a plan
 

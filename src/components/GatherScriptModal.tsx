@@ -205,6 +205,11 @@ export function GatherScriptModal({ initialSqlId, initialMode, onClose }: Gather
               )}
             </div>
           </div>
+          <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+            For a SQL_ID the script also reads the statement&apos;s AWR history per plan (Diagnostics Pack) and its
+            child cursors (V$SQL). With either in the bundle,
+            a <strong className="font-medium text-slate-800 dark:text-slate-200">Diagnostics</strong> tab appears.
+          </p>
           <label className="mt-2 flex items-start gap-2 cursor-pointer">
             <input
               type="checkbox"
