@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { usePlan } from '../../hooks/usePlanContext';
 import type { MetadataBundle, SqlChildCursor } from '../../lib/metadata/bundle';
-import { cursorTotals, explainCursorMismatch, sqlFindings, summarizeCursors } from '../../lib/metadata/sqlDossier';
+import { cursorKey, cursorName, cursorTotals, explainCursorMismatch, sqlFindings, summarizeCursors } from '../../lib/metadata/sqlDossier';
 import { formatNumberShort } from '../../lib/format';
 import { Card, Tag, formatBytes } from '../metadata/shared';
 import {
@@ -249,18 +249,26 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
   const summary = useMemo(() => summarizeCursors(cursors), [cursors]);
   const palette = useMemo(() => planPalette(bundle, theme), [bundle, theme]);
   const findings = useMemo(() => sqlFindings({ sql_history: null, cursors }, { cursors: summary }), [cursors, summary]);
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const loadedPlanHash = parsedPlan?.planHashValue ? Number(parsedPlan.planHashValue) : undefined;
 
   if (!cursors) return null;
-  const { children } = summary;
+  const { children, multiInstance } = summary;
+  const holding = summary.instances.filter((i) => i.versionCount > 0).length;
   const maxElapsed = Math.max(0, ...children.map((c) => perExec(cursorTotals(c), 'elapsedUs') ?? 0));
 
   return (
     <div className="p-4 space-y-3 max-w-6xl">
       <div>
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          <span title="The instance the gather ran on; statistics since each child was loaded">V$SQL, local instance</span>
+          {cursors.scope === 'cluster' ? (
+            <span title="Every instance of the database; statistics since each child was loaded">
+              GV$SQL
+              {summary.instances.length > 1 && ` · in ${holding} of ${summary.instances.length} instances`}
+            </span>
+          ) : (
+            <span title="The instance the gather ran on; statistics since each child was loaded">V$SQL, local instance</span>
+          )}
           {' · '}
           {cursors.version_count} {cursors.version_count === 1 ? 'child cursor' : 'child cursors'}
           {summary.planHashes.length > 0 && ` · ${summary.planHashes.length} ${summary.planHashes.length === 1 ? 'plan' : 'plans'}`}
@@ -288,6 +296,7 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
               <table className="w-full border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-left">
+                    {multiInstance && <th className={`${TH} text-right`}>Inst</th>}
                     <th className={TH}>Child</th>
                     <th className={TH}>Plan hash</th>
                     <th className={`${TH} text-right`}>Executions</th>
@@ -303,18 +312,20 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
                 <tbody>
                   {children.map((child) => {
                     const totals = cursorTotals(child);
-                    const isOpen = open === child.child_number;
+                    const key = cursorKey(child);
+                    const isOpen = open === key;
                     const retired = child.is_shareable === false || child.is_obsolete === true;
                     return (
-                      <Fragment key={child.child_number}>
+                      <Fragment key={key}>
                         <tr
                           className={`border-b border-slate-100 dark:border-slate-800/60 ${retired ? 'opacity-70' : ''}`}
                         >
+                          {multiInstance && <td className={TD_NUM}>{child.inst_id ?? '-'}</td>}
                           <td className={`${TD} p-0`}>
                             <button
                               type="button"
                               aria-expanded={isOpen}
-                              onClick={() => setOpen(isOpen ? null : child.child_number)}
+                              onClick={() => setOpen(isOpen ? null : key)}
                               className={`w-full flex items-center gap-1 px-2 py-1.5 font-mono font-medium text-blue-600 dark:text-blue-400 hover:underline ${FOCUS_RING_INSET}`}
                             >
                               <svg
@@ -394,7 +405,7 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
                         </tr>
                         {isOpen && (
                           <tr className="border-b border-slate-100 dark:border-slate-800/60">
-                            <td colSpan={5 + TABLE_METRICS.length} className="p-0">
+                            <td colSpan={5 + TABLE_METRICS.length + (multiInstance ? 1 : 0)} className="p-0">
                               <ChildDetail child={child} bindValuesIncluded={summary.bindValuesIncluded} />
                             </td>
                           </tr>
@@ -422,14 +433,18 @@ export function SqlCursorsPane({ bundle }: { bundle: MetadataBundle }) {
                       <th className={TH}>Bind</th>
                       <th className={TH}>Type</th>
                       {children.map((child) => (
-                        <th key={child.child_number} className={TH}>
+                        <th
+                          key={cursorKey(child)}
+                          className={TH}
+                          title={multiInstance ? `Instance ${child.inst_id ?? '-'}, child ${child.child_number}` : undefined}
+                        >
                           <span className="inline-flex items-center gap-1.5">
                             <span
                               className="w-2 h-2 rounded-full"
                               style={{ backgroundColor: palette.color(child.plan_hash_value) }}
                               aria-hidden="true"
                             />
-                            Child {child.child_number}
+                            Child {cursorName(child, multiInstance)}
                           </span>
                         </th>
                       ))}

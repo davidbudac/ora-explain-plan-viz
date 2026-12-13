@@ -803,7 +803,7 @@ SQL&gt; @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"</code></pre
         The script is read-only against the data dictionary.
       </p>
       <p>
-        For a SQL ID the bundle also records the statement itself: its child cursors (<code>V$SQL</code>, why each one could
+        For a SQL ID the bundle also records the statement itself: its child cursors (<code>GV$SQL</code>, so every instance on RAC; why each one could
         not be shared, peeked and captured binds, adaptive cursor sharing ranges) and its AWR history per snapshot and plan
         (<code>DBA_HIST_SQLSTAT</code>, Diagnostics Pack; skipped when <code>control_management_pack_access</code> excludes
         it). The <a href="#diagnostics">Diagnostics</a> tab shows both. Bind values are application data: add <code>NOBINDS</code> in
@@ -857,7 +857,8 @@ SQL&gt; @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"</code></pre
           their state (bind-sensitive, bind-aware, retired) and the <code>V$SQL_SHARED_CURSOR</code> reasons they could not
           share an older child. Open a child for its peeked and last captured bind values, its adaptive cursor sharing
           buckets and selectivity ranges, and what each reason means. <em>Peeked bind values by child</em> puts the values
-          every plan was built with side by side.
+          every plan was built with side by side. On RAC each child shows its instance, and two more chips can appear:
+          <em>Plans differ by instance</em> and <em>In shared pool 2 of 3 instances</em>.
         </li>
       </ul>
       <p>
@@ -865,7 +866,9 @@ SQL&gt; @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"</code></pre
         marked. Averages per execution come from <code>DBA_HIST_SQLSTAT</code> deltas and <code>V$SQL</code> totals: a
         snapshot that holds only the tail of a long run has time and no execution, so it has no per-execution value. AWR
         keeps the top statements of each snapshot only; a statement that was never among them has no history. The child
-        cursors are those of the instance the script ran on.
+        cursors come from every instance (<code>GV$SQL</code>); when the gathering user cannot read the
+        <code>GV$</code> views they are those of the instance the script ran on, and the bundle says so in its coverage
+        warnings.
       </p>
     </section>
 

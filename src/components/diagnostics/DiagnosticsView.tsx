@@ -138,7 +138,7 @@ export function DiagnosticsView() {
                 title="Shared pool"
                 meta={
                   cursors.children.length > 0
-                    ? `${bundle.cursors.version_count} child cursors · ${cursors.planHashes.length} ${cursors.planHashes.length === 1 ? 'plan' : 'plans'}`
+                    ? `${bundle.cursors.version_count} child cursors · ${cursors.planHashes.length} ${cursors.planHashes.length === 1 ? 'plan' : 'plans'}${cursors.multiInstance ? ` · ${cursors.instances.length} instances` : ''}`
                     : 'No child cursor when gathered'
                 }
                 action={<LinkButton onClick={() => setSection('cursors')}>Details</LinkButton>}

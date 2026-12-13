@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { parseBundle } from '../bundle';
-import type { SqlHistory } from '../bundle';
+import type { SqlCursors, SqlHistory } from '../bundle';
 import {
-  explainCursorMismatch, formatMicros, perExecution, sqlFindings, summarizeCursors, summarizeSqlHistory,
+  cursorKey, cursorName, explainCursorMismatch, formatMicros, perExecution, sqlFindings, summarizeCursors,
+  summarizeSqlHistory,
 } from '../sqlDossier';
 
 const fixture = (name: string) =>
@@ -17,6 +18,30 @@ const fixture = (name: string) =>
 const flip = fixture('gather-bundle-v4-plan-flip-19c.json');
 // The earlier capture: one plan hash, four bind-aware children, three AWR rows.
 const onePlan = fixture('gather-bundle-v4-cursors-19c.json');
+// The plan-flip statement gathered again (same database and day) by the script that reads the
+// GV$ views: `@gather_plan_metadata.sql 043fkp2jcxrqg "" gv_bundle.json` as SYSDBA. dbmint is a
+// single instance, so every child is on instance 1.
+const gv = fixture('gather-bundle-v4-gv-cursors-19c.json');
+
+/**
+ * The GV$ capture as a second instance would extend it. No RAC database was at hand, so this is
+ * not a capture: instance 2 holds copies of the two full-scan children (as its children 0 and
+ * 1), instance 3 is up and has never parsed the statement.
+ */
+function threeInstances(): SqlCursors {
+  const cursors = gv.cursors!;
+  const fullScan = cursors.children.filter((c) => c.plan_hash_value === 3063183323);
+  return {
+    ...cursors,
+    instances: [
+      { inst_id: 1, version_count: 7 },
+      { inst_id: 2, version_count: 2 },
+      { inst_id: 3, version_count: 0 },
+    ],
+    version_count: 9,
+    children: [...fullScan.map((c, i) => ({ ...c, inst_id: 2, child_number: i })), ...cursors.children],
+  };
+}
 
 describe('summarizeSqlHistory — real 19c plan flip', () => {
   const summary = summarizeSqlHistory(flip.sql_history);
@@ -146,7 +171,80 @@ describe('summarizeCursors — real 19c captures', () => {
   });
 });
 
+describe('summarizeCursors — instances', () => {
+  it('reads the instance of every child from a GV$ capture', () => {
+    expect(gv.cursors?.scope).toBe('cluster');
+    expect(gv.cursors?.instance_number).toBe(1);
+    expect(gv.cursors?.instances).toEqual([{ inst_id: 1, version_count: 7 }]);
+    expect(gv.cursors?.children.map((c) => c.inst_id)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    // The same children, reasons and binds as the V$ capture of the same statement.
+    const strip = (cursors: SqlCursors) =>
+      cursors.children.map((c) => [c.child_number, c.plan_hash_value, c.mismatches, c.reasons, c.peeked_binds, c.cs_selectivity]);
+    expect(strip(gv.cursors!)).toEqual(strip(flip.cursors!));
+
+    const summary = summarizeCursors(gv.cursors);
+    expect(summary.instances).toEqual([{ instId: 1, versionCount: 7, planHashes: [2051936278, 3063183323] }]);
+    expect(summary.multiInstance).toBe(false);
+    expect(summary.maxVersions).toBe(7);
+    expect(sqlFindings(gv).map((f) => f.id)).toEqual(sqlFindings(flip).map((f) => f.id));
+  });
+
+  it('names no instance for a bundle gathered from V$SQL', () => {
+    const summary = summarizeCursors(flip.cursors);
+    expect(summary.instances).toEqual([]);
+    expect(summary.multiInstance).toBe(false);
+    expect(summary.maxVersions).toBe(7);
+    expect(cursorName(flip.cursors!.children[4], summary.multiInstance)).toBe('4');
+  });
+
+  it('keeps the children of several instances apart', () => {
+    const summary = summarizeCursors(threeInstances());
+    expect(summary.multiInstance).toBe(true);
+    expect(summary.children.map((c) => cursorName(c, true))).toEqual(
+      ['1/0', '1/1', '1/2', '1/3', '1/4', '1/5', '1/6', '2/0', '2/1'],
+    );
+    expect(new Set(summary.children.map(cursorKey)).size).toBe(9);
+    expect(summary.instances).toEqual([
+      { instId: 1, versionCount: 7, planHashes: [2051936278, 3063183323] },
+      { instId: 2, versionCount: 2, planHashes: [3063183323] },
+      { instId: 3, versionCount: 0, planHashes: [] },
+    ]);
+    expect([summary.maxVersions, summary.maxVersionsInstId]).toEqual([7, 1]);
+    // A bind is compared across every child, whatever its instance.
+    expect(summary.peekedBinds[0].values).toHaveLength(9);
+  });
+});
+
 describe('sqlFindings', () => {
+  it('says when the instances run different plans, or do not all hold the statement', () => {
+    const byId = Object.fromEntries(sqlFindings({ cursors: threeInstances() }).map((f) => [f.id, f]));
+    expect([byId['cursors-plans-by-instance'].label, byId['cursors-plans-by-instance'].value]).toEqual(
+      ['Plans differ by instance', '2 instances'],
+    );
+    expect(byId['cursors-plans-by-instance'].detail).toContain(
+      'Instance 1: plan 2051936278, 3063183323. Instance 2: plan 3063183323.',
+    );
+    expect(byId['cursors-not-on-every-instance'].value).toBe('2 of 3 instances');
+    expect(byId['cursors-not-on-every-instance'].title).toBe('The statement is not in the shared pool of instance 3');
+  });
+
+  it('counts a version list per instance: a parse walks only its own', () => {
+    const child = (inst: number, n: number) => ({
+      inst_id: inst, child_number: n, plan_hash_value: 1, executions: 1, elapsed_us: 1, cpu_us: 1, buffer_gets: 1,
+      disk_reads: 0, rows_processed: 1,
+    });
+    const children = [1, 2].flatMap((inst) => Array.from({ length: 15 }, (_, n) => child(inst, n)));
+    const spread: SqlCursors = {
+      scope: 'cluster', version_count: 30, truncated: false, children,
+      instances: [{ inst_id: 1, version_count: 15 }, { inst_id: 2, version_count: 15 }],
+    };
+    expect(sqlFindings({ cursors: spread }).map((f) => f.id)).not.toContain('cursors-many-versions');
+    const long: SqlCursors = { ...spread, instances: [{ inst_id: 1, version_count: 15 }, { inst_id: 2, version_count: 40 }] };
+    expect(sqlFindings({ cursors: long }).find((f) => f.id === 'cursors-many-versions')?.title).toBe(
+      '40 child cursors for one statement on instance 2',
+    );
+  });
+
   it('names the slower plan, the plan changes and the same-plan slowdown of the plan flip', () => {
     const findings = sqlFindings(flip);
     const byId = Object.fromEntries(findings.map((f) => [f.id, f]));

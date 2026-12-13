@@ -204,11 +204,17 @@ against the database (it only writes the local spool file).
 
 **What a SQL_ID bundle holds besides object metadata** (bundle version 4):
 
-- `cursors`: the statement's child cursors in this instance's shared pool
-  (`V$SQL`, up to the 100 most recently active), each with its
-  `V$SQL_SHARED_CURSOR` mismatch flags and reasons, peeked binds
-  (`V$SQL_PLAN.OTHER_XML`), captured binds (`V$SQL_BIND_CAPTURE`) and adaptive
-  cursor sharing histogram and selectivity ranges (`V$SQL_CS_*`).
+- `cursors`: the statement's child cursors in the shared pool (up to the 100
+  most recently active), each with its `V$SQL_SHARED_CURSOR` mismatch flags
+  and reasons, peeked binds (`V$SQL_PLAN.OTHER_XML`), captured binds
+  (`V$SQL_BIND_CAPTURE`) and adaptive cursor sharing histogram and selectivity
+  ranges (`V$SQL_CS_*`). The `GV$` form of each view is read, so on RAC the
+  section covers every instance: a child carries its `inst_id`, and
+  `instances` lists the started instances with their child count (0 where the
+  statement is not in the shared pool). Without access to `GV$SQL` the section
+  holds the instance the script runs on (`"scope": "instance"`, with a
+  coverage warning); a detail query that fails on its `GV$` view is repeated
+  on the `V$` view.
 - `sql_history`: per snapshot, instance and plan hash value from
   `DBA_HIST_SQLSTAT`, the newest 2000 rows. Needs the Diagnostics Pack and is
   skipped, with a coverage warning, when `control_management_pack_access`
