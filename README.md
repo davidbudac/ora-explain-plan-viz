@@ -94,7 +94,7 @@ A plan is one execution. A bundle gathered for a SQL ID also records the stateme
 
 [![Diagnostics summary for one SQL ID](site/assets/diagnostics.png)](https://davidbudac.github.io/ora-explain-plan-viz/?example=30)
 
-To get it: run `@plan_to_json.sql <sql_id>` and paste its output into the app, or load the plan and drop the `bundle.json` from `@gather_plan_metadata.sql <sql_id>` onto it. Then open *Diagnostics*. The AWR history needs the Diagnostics Pack; the tab shows when the bundle holds the history or the cursors. Try it with the [*Plan Flip (SQL history)* example](https://davidbudac.github.io/ora-explain-plan-viz/?example=30); details in the [site docs](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html#diagnostics).
+To get it: run `@plan_to_json.sql <sql_id>` and paste its output into the app, or load the plan and drop the `bundle.json` from `@gather_plan_metadata.sql <sql_id>` onto it. A plan loaded through the DB connector (0.2.1 or later) with *Attach DB metadata* checked brings the bundle along. Then open *Diagnostics*. The AWR history needs the Diagnostics Pack; the tab shows when the bundle holds the history or the cursors. Try it with the [*Plan Flip (SQL history)* example](https://davidbudac.github.io/ora-explain-plan-viz/?example=30); details in the [site docs](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html#diagnostics).
 
 ## What you can do with a plan
 
