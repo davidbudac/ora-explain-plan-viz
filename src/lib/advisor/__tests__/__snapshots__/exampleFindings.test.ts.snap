@@ -30,6 +30,7 @@ exports[`advisor findings on the bundled examples > matches the per-example find
     "warning:cardinality-mismatch@8",
     "warning:cardinality-mismatch@10",
   ],
+  "Plan Flip (SQL history)": [],
   "Recursive BOM": [
     "critical:cardinality-mismatch@8",
     "critical:cardinality-mismatch@9",

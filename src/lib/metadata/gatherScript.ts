@@ -7,7 +7,8 @@
  */
 
 export type GatherTarget =
-  | { mode: 'sqlid'; sqlId: string; planHash?: string }
+  /** `noBindValues` stamps the NOBINDS keyword: bind names and types only, no values. */
+  | { mode: 'sqlid'; sqlId: string; planHash?: string; noBindValues?: boolean }
   | { mode: 'manual'; objectList: string };
 
 export type GatherOutput = 'spool' | 'screen';
@@ -48,8 +49,9 @@ export function buildGatherScript(
     '-- Arguments stamped by the visualizer - no positional parameters needed.',
     `DEFINE arg1 = "${arg1}"`,
     `DEFINE arg2 = "${arg2}"`,
+    `DEFINE arg4 = "${target.mode === 'sqlid' && target.noBindValues ? 'NOBINDS' : ''}"`,
   ];
-  const cleanup = ['UNDEFINE arg1', 'UNDEFINE arg2'];
+  const cleanup = ['UNDEFINE arg1', 'UNDEFINE arg2', 'UNDEFINE arg4'];
   if (output === 'spool') {
     args.push(`DEFINE spool_target = "${BUNDLE_SPOOL_FILE}"`);
     cleanup.push('UNDEFINE spool_target');

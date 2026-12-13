@@ -3,6 +3,7 @@ import type { SerializedAnnotationState } from './annotations';
 import type { FilterState, PredicateType, ViewMode } from './types';
 import { ALL_COMPARE_METRICS } from './compare';
 import type { CompareMetric } from './compare';
+import { withoutBindValues } from './metadata/bundle';
 
 const URL_PARAM = 'plan';
 const HASH_PARAM = 'gz';
@@ -374,7 +375,7 @@ export async function buildShareUrl(payload: SharePayload): Promise<ShareResult>
 }
 
 const SHAREABLE_VIEW_MODES: readonly ViewMode[] = [
-  'hierarchical', 'sankey', 'flame', 'tabular', 'text', 'sql', 'metadata', 'compare', 'monitor', 'experimental',
+  'hierarchical', 'sankey', 'flame', 'tabular', 'text', 'sql', 'diagnostics', 'metadata', 'compare', 'monitor', 'experimental',
 ];
 
 /**
@@ -396,6 +397,11 @@ export interface ShareLinkOptions {
   build?: (payload: SharePayload) => Promise<ShareResult>;
   /** Max URL length that still carries metadata bundles. */
   bundleMaxUrlLength?: number;
+  /**
+   * Keep the bind values of an attached bundle (peeked and captured binds of the statement's
+   * cursors). Off by default: they are application data, and a link travels further than a file.
+   */
+  includeBindValues?: boolean;
 }
 
 export type ShareLinkResult =
@@ -427,7 +433,8 @@ function toPayload(
 }
 
 /**
- * Build a share link with graceful degradation:
+ * Build a share link with graceful degradation. Bind values in an attached bundle are left out
+ * first, unless `includeBindValues` is set. Then:
  *  1. full payload incl. metadata bundles;
  *  2. without bundles when (1) is longer than ~32k chars or fails
  *     ("metadata bundle omitted: too large");
@@ -438,14 +445,24 @@ function toPayload(
 export async function buildShareLink(plans: SharePlanEntry[], options: ShareLinkOptions = {}): Promise<ShareLinkResult> {
   const build = options.build ?? buildShareUrl;
   const bundleMax = options.bundleMaxUrlLength ?? SHARE_BUNDLE_MAX_URL_LENGTH;
-  const hasBundles = plans.some((p) => p.metadataBundle !== undefined && p.metadataBundle !== null);
   const warnings: string[] = [];
+  let bindValuesRemoved = false;
+  if (!options.includeBindValues) {
+    plans = plans.map((plan) => {
+      const bundle = withoutBindValues(plan.metadataBundle);
+      if (bundle === plan.metadataBundle) return plan;
+      bindValuesRemoved = true;
+      return { ...plan, metadataBundle: bundle };
+    });
+  }
+  const hasBundles = plans.some((p) => p.metadataBundle !== undefined && p.metadataBundle !== null);
 
   let result: ShareResult | null = null;
   if (hasBundles) {
     const withBundles = await build(toPayload(plans, options.viewMode, options.workspace, { includeBundles: true }));
     if (withBundles.ok && withBundles.url.length <= bundleMax) {
       result = withBundles;
+      if (bindValuesRemoved) warnings.push('Bind values were left out of the share link.');
     } else {
       warnings.push('Metadata bundle omitted: too large for a share link.');
     }

@@ -13,6 +13,7 @@ import { PlanTextView } from './views/PlanTextView';
 import { NoMatchesBanner } from './NoMatchesBanner';
 import { AnalysisOverview } from './AnalysisOverview';
 import { MetadataView } from './metadata/MetadataView';
+import { DiagnosticsView } from './diagnostics/DiagnosticsView';
 import { ExperimentalView } from './views/experimental/ExperimentalView';
 import { AiReportView } from './views/AiReportView';
 import { isFilterActive, matchesFilters } from '../lib/filtering';
@@ -98,6 +99,7 @@ export function VisualizationTabs() {
         {viewMode === 'tabular' && (treeCompareEnabled ? <TabularCompareView /> : <TabularView />)}
         {viewMode === 'text' && <PlanTextView />}
         {viewMode === 'sql' && <SqlTextView />}
+        {viewMode === 'diagnostics' && <DiagnosticsView />}
         {viewMode === 'metadata' && <MetadataView />}
         {viewMode === 'monitor' && <MonitorDetailsView />}
         {viewMode === 'experimental' && <ExperimentalView />}

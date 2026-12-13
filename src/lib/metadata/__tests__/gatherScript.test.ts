@@ -39,6 +39,15 @@ describe('buildGatherScript', () => {
     expect(script).toContain('DEFINE arg2 = ""');
   });
 
+  it('stamps the NOBINDS keyword only when bind values are switched off', () => {
+    const withBinds = buildGatherScript(template, { mode: 'sqlid', sqlId: 'abc123' }, 'screen');
+    const without = buildGatherScript(template, { mode: 'sqlid', sqlId: 'abc123', noBindValues: true }, 'screen');
+    expect(withBinds).toContain('DEFINE arg4 = ""');
+    expect(without).toContain('DEFINE arg4 = "NOBINDS"');
+    expect(without).toContain('UNDEFINE arg4');
+    expect(without).not.toMatch(/&4/);
+  });
+
   it('builds a screen script that prints between markers instead of spooling', () => {
     const script = buildGatherScript(
       template,
@@ -86,8 +95,8 @@ describe('buildGatherScript', () => {
     expect(template).toContain('DEFINE arg1 = "&1"');
   });
 
-  it('emits bundle format version 3', () => {
-    expect(template).toContain('"version":3');
+  it('emits bundle format version 4', () => {
+    expect(template).toContain('"version":4');
   });
 });
 

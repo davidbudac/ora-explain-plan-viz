@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import { parseBundle, looksLikeMetadataBundle, emptyBundleWarning, extractBundleJson } from '../bundle';
+import {
+  parseBundle, looksLikeMetadataBundle, emptyBundleWarning, extractBundleJson, sqlHistoryRows, withoutBindValues,
+} from '../bundle';
 import type { MetadataBundle } from '../bundle';
 
 /** A structurally valid bundle large enough to exercise chunked emission. */
@@ -381,10 +383,93 @@ describe('parseBundle — versions and passthrough', () => {
     expect(parseBundle(JSON.stringify(payload))).toStrictEqual(payload);
   });
 
-  it('rejects version 4 with a message naming the supported versions', () => {
-    const json = JSON.stringify(envelope(4));
-    expect(() => parseBundle(json)).toThrow(/unsupported version: 4/);
-    expect(() => parseBundle(json)).toThrow(/supports versions 1, 2, 3/);
+  it('accepts version 4', () => {
+    expect(parseBundle(JSON.stringify(envelope(4))).version).toBe(4);
+  });
+
+  it('rejects version 5 with a message naming the supported versions', () => {
+    const json = JSON.stringify(envelope(5));
+    expect(() => parseBundle(json)).toThrow(/unsupported version: 5/);
+    expect(() => parseBundle(json)).toThrow(/supports versions 1, 2, 3, 4/);
+  });
+});
+
+describe('sqlHistoryRows', () => {
+  it('reads rows by column name, whatever the column order', () => {
+    const rows = sqlHistoryRows({
+      source: 'DBA_HIST_SQLSTAT', dbid: 1, snap_interval_minutes: 60, retention_days: 8, truncated: false,
+      columns: ['plan_hash_value', 'snap_id', 'some_future_column', 'sql_profile', 'executions'],
+      rows: [[42, 7, 'x', null, 3]],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ snap_id: 7, plan_hash_value: 42, executions: 3, sql_profile: null, elapsed_us: null });
+  });
+
+  it('is empty for a skipped or missing history', () => {
+    expect(sqlHistoryRows(null)).toEqual([]);
+    expect(sqlHistoryRows(undefined)).toEqual([]);
+  });
+});
+
+describe('parseBundle — real Oracle 19c version 4 bundle', () => {
+  // Real capture (dbmint, 19.27, PDB1, 2026-12-09): `@gather_plan_metadata.sql 3b24aptcxazcp ""
+  // t3.json` as SYSDBA. The statement is a /*+ bind_aware */ count over SOE.ORDERS run from
+  // SQL*Plus with two bind sets, under optimizer_index_cost_adj 100 and 1 (session level), with
+  // a manual AWR snapshot between the phases: four child cursors, three AWR rows.
+  const bundle = parseBundle(readFileSync(
+    'src/lib/metadata/__tests__/fixtures/gather-bundle-v4-cursors-19c.json',
+    'utf8',
+  ));
+
+  it('carries the AWR history, oldest snapshot first', () => {
+    const rows = sqlHistoryRows(bundle.sql_history);
+    expect(bundle.sql_history?.truncated).toBe(false);
+    expect(rows.map((r) => r.snap_id)).toEqual([5868, 5869, 5870]);
+    expect(rows.map((r) => r.executions)).toEqual([36, 33, 36]);
+    expect(rows.every((r) => r.plan_hash_value === 3063183323 && r.parsing_schema_name === 'SOE')).toBe(true);
+    expect(rows[0].begin_time).toBe('2026-12-09T22:26:33Z');
+  });
+
+  it('carries the child cursors with mismatch reasons, binds and cursor-sharing data', () => {
+    const children = bundle.cursors?.children ?? [];
+    expect(bundle.cursors?.version_count).toBe(4);
+    expect(children.map((c) => c.child_number)).toEqual([0, 1, 2, 3]);
+    expect(children.map((c) => c.is_shareable)).toEqual([false, true, false, true]);
+    expect(children[3].mismatches).toEqual(['OPTIMIZER_MISMATCH', 'BIND_EQUIV_FAILURE']);
+    expect(children[0].reasons).toEqual(['Bind mismatch(33)']);
+    expect(children[1].peeked_binds).toEqual([
+      { name: ':D1', position: 1, datatype: 'VARCHAR2', value: '2007-01-01' },
+      { name: ':D2', position: 2, datatype: 'VARCHAR2', value: '2026-12-31' },
+      { name: ':N', position: 3, datatype: 'NUMBER', value: '0' },
+    ]);
+    expect(children[1].captured_binds?.[0]).toMatchObject({ name: ':D1', captured: true, value: '2007-01-01' });
+    expect(children[1].cs_histogram).toEqual([
+      { bucket: 0, count: 0 }, { bucket: 1, count: 30 }, { bucket: 2, count: 12 },
+    ]);
+    expect(children[0].cs_selectivity?.[0]).toEqual({ predicate: '>=D1', range_id: 0, low: 0.423445, high: 0.517544 });
+    expect(bundle.cursors?.bind_values_included).toBe(true);
+  });
+
+  it('withoutBindValues nulls every bind value and keeps names and types', () => {
+    const stripped = withoutBindValues(bundle) as MetadataBundle;
+    const binds = (stripped.cursors?.children ?? []).flatMap((c) => [...(c.peeked_binds ?? []), ...(c.captured_binds ?? [])]);
+    expect(binds).toHaveLength(24);
+    expect(binds.every((b) => b.value === null)).toBe(true);
+    expect(binds[0]).toMatchObject({ name: ':D1', position: 1, datatype: 'VARCHAR2' });
+    expect(stripped.cursors?.bind_values_included).toBe(false);
+    expect(JSON.stringify(stripped.cursors)).not.toContain('2007-01-01');
+    // The input is not touched, and the rest of the bundle is carried over as is.
+    expect(bundle.cursors?.children[1].peeked_binds?.[0].value).toBe('2007-01-01');
+    expect(stripped.objects).toBe(bundle.objects);
+    expect(stripped.sql_history).toBe(bundle.sql_history);
+  });
+
+  it('withoutBindValues returns the same object when there is nothing to remove', () => {
+    const none = { format: 'ora-plan-metadata', version: 3, objects: {} };
+    expect(withoutBindValues(none)).toBe(none);
+    expect(withoutBindValues(null)).toBeNull();
+    const already = withoutBindValues(bundle);
+    expect(withoutBindValues(already)).toBe(already);
   });
 });
 

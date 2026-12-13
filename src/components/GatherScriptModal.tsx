@@ -23,6 +23,7 @@ export function GatherScriptModal({ initialSqlId, initialMode, onClose }: Gather
   const [mode, setMode] = useState<Mode>(initialMode ?? (initialSqlId ? 'sqlid' : 'manual'));
   const [sqlId, setSqlId] = useState(initialSqlId ?? '');
   const [planHash, setPlanHash] = useState('');
+  const [bindValues, setBindValues] = useState(true);
   const [manualText, setManualText] = useState('');
   const [outputText, setOutputText] = useState('');
   // Local validation message (nothing pasted); attach outcomes come from the context's `bundleNotice`.
@@ -57,11 +58,11 @@ export function GatherScriptModal({ initialSqlId, initialMode, onClose }: Gather
   const target = useMemo<GatherTarget | null>(() => {
     if (mode === 'sqlid') {
       if (!sqlId || !SQL_ID_RE.test(sqlId) || !planHashValid) return null;
-      return { mode: 'sqlid', sqlId, planHash: planHash || undefined };
+      return { mode: 'sqlid', sqlId, planHash: planHash || undefined, noBindValues: !bindValues };
     }
     if (manualParsed.items.length === 0 || manualParsed.errors.length > 0) return null;
     return { mode: 'manual', objectList: formatManualListArg(manualParsed.items) };
-  }, [mode, sqlId, planHash, planHashValid, manualParsed]);
+  }, [mode, sqlId, planHash, planHashValid, bindValues, manualParsed]);
 
   const pasteScript = useMemo(
     () => (target ? buildGatherScript(gatherScriptTemplate, target, 'screen') : null),
@@ -154,6 +155,7 @@ export function GatherScriptModal({ initialSqlId, initialMode, onClose }: Gather
         </div>
 
         {mode === 'sqlid' ? (
+          <>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor={sqlIdInputId} className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
@@ -203,6 +205,22 @@ export function GatherScriptModal({ initialSqlId, initialMode, onClose }: Gather
               )}
             </div>
           </div>
+          <label className="mt-2 flex items-start gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={bindValues}
+              onChange={(e) => setBindValues(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="text-xs font-medium text-slate-800 dark:text-slate-200">Include bind values</span>
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                The values the statement&apos;s cursors were optimized for and last ran with. They are application data:
+                untick to gather bind names and types only.
+              </span>
+            </span>
+          </label>
+          </>
         ) : (
           <div>
             <label htmlFor={manualInputId} className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">

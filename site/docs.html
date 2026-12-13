@@ -138,6 +138,7 @@
 
       <div class="grp">Going deeper</div>
       <a href="#metadata">Schema metadata</a>
+      <a href="#diagnostics">Statement diagnostics</a>
       <a href="#baseline">SQL Plan Baseline / SQL Patch script</a>
       <a href="#client-report">Client report</a>
       <a href="#agent-handoff">Agent handoff</a>
@@ -516,6 +517,9 @@ SPOOL OFF</code></pre>
       <h3>Metadata</h3>
       <p>The Schema Metadata explorer: tables, indexes and columns referenced by the plan, with per-object detail and a bundle overview. It can pop out into its own window. See <a href="#metadata">Schema metadata</a>.</p>
 
+      <h3>Diagnostics</h3>
+      <p>Shown when the attached bundle was gathered for a SQL ID: the statement's AWR history per plan and its child cursors, with a summary of what the numbers show. See <a href="#diagnostics">Statement diagnostics</a>.</p>
+
       <h3>Monitor</h3>
       <p>SQL Monitor XML only. Activity breakdown (CPU / I/O wait / PL/SQL / other), execution summary, session and environment, SQL text, bind variables, resource consumption and optimizer environment sections, straight from the report.</p>
 
@@ -759,7 +763,8 @@ SQL&gt; @plan_to_url.sql an05rsj1up1k5 "" AWR      -- from AWR once the cursor a
       </p>
 <pre><code>SQL&gt; @plan_to_json.sql an05rsj1up1k5             -- cursor cache, plan + metadata
 SQL&gt; @plan_to_json.sql an05rsj1up1k5 "" AWR      -- any plan_to_url.sql source works
-SQL&gt; @plan_to_json.sql an05rsj1up1k5 NOMETA      -- plan only</code></pre>
+SQL&gt; @plan_to_json.sql an05rsj1up1k5 NOMETA      -- plan only
+SQL&gt; @plan_to_json.sql an05rsj1up1k5 NOBINDS     -- bundle without bind values</code></pre>
       <p>
         The cursor-cache source reads <code>ADVANCED ALLSTATS LAST</code>, so outline data and peeked binds come along. The
         JSON is the same format as <em>Save annotated plan</em>, so <em>Import annotated plan</em> opens it too.
@@ -790,12 +795,20 @@ SQL&gt; @plan_to_json.sql an05rsj1up1k5 NOMETA      -- plan only</code></pre>
       <h3>1. Gather the bundle</h3>
       <p>Fetching the plan from the database anyway? <code>@plan_to_json.sql &lt;sql_id&gt;</code> prints the plan and its bundle as one JSON, so steps 1 and 2 happen in one paste (see <a href="#sharing">Sharing &amp; export</a>).</p>
       <p>Use the generated script. Either click <em>Gather script</em> in the app (it pre-fills the SQL ID) or take <code>scripts/gather_plan_metadata.sql</code> from the repo and run it in SQL*Plus or SQLcl (Oracle 12.2+):</p>
-<pre><code>SQL&gt; @gather_plan_metadata.sql &lt;sql_id&gt; [&lt;plan_hash_value&gt;] [&lt;spool_file&gt;]
+<pre><code>SQL&gt; @gather_plan_metadata.sql &lt;sql_id&gt; [&lt;plan_hash_value&gt;] [&lt;spool_file&gt;] [NOBINDS]
 SQL&gt; @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"</code></pre>
       <p>
         It writes <code>bundle.json</code> (or the spool file you name). It reads <code>DBA_*</code> views first and degrades
         to <code>ALL_*</code>; objects it couldn't read land in a <code>coverage_warnings</code> list instead of failing the run.
         The script is read-only against the data dictionary.
+      </p>
+      <p>
+        For a SQL ID the bundle also records the statement itself: its child cursors (<code>V$SQL</code>, why each one could
+        not be shared, peeked and captured binds, adaptive cursor sharing ranges) and its AWR history per snapshot and plan
+        (<code>DBA_HIST_SQLSTAT</code>, Diagnostics Pack; skipped when <code>control_management_pack_access</code> excludes
+        it). The <a href="#diagnostics">Diagnostics</a> tab shows both. Bind values are application data: add <code>NOBINDS</code> in
+        place of any optional argument, or untick <em>Include bind values</em> in the gather dialog, to record bind names
+        and types only. Share links leave bind values out either way.
       </p>
 
       <h3>2. Attach it</h3>
@@ -810,6 +823,48 @@ SQL&gt; @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS"</code></pre
         <li>Advisor rules that need schema knowledge (unused index, stats issues) become active.</li>
       </ul>
       <p>A sample bundle ships with the <em>Cardinality Trap (NL)</em> and <em>Partition Range Iterator</em> examples so you can see the effect without a database.</p>
+    </section>
+
+    <!-- ---------- Diagnostics ---------- -->
+    <section id="diagnostics">
+      <p class="eyebrow">Going deeper</p>
+      <h2>Statement diagnostics<a class="anchor" href="#diagnostics">#</a></h2>
+      <p>
+        A <a href="#metadata">bundle</a> gathered for a SQL ID carries the statement's AWR history and its child cursors.
+        Attach one and a <strong>Diagnostics</strong> tab appears in the top bar, next to SQL and Metadata; the Metadata
+        overview links to it. The tab stays hidden for a plan without that data. The
+        <a data-app-link data-app-query="?example=30" href="#">Plan Flip (SQL history)</a> example opens on it.
+      </p>
+      <ul>
+        <li>
+          <strong>Summary</strong> starts with what the numbers show: a plan that is slower per execution than another, a
+          plan change and when it happened, one plan that ran much slower in one snapshot than in another (and whether it
+          read more buffers or only waited longer), several plans in the shared pool at once, a long list of child
+          cursors. Each finding opens the section it came from. A section the bundle lacks (no Diagnostics Pack, no read
+          access to <code>V$SQL</code>) is named with the reason.
+        </li>
+        <li>
+          <strong>Performance history</strong> charts the AWR snapshots: one line per plan hash value for the chosen measure
+          per execution (elapsed, CPU or I/O wait time, buffer gets, disk reads, rows), and the executions per snapshot
+          below it. A dashed line marks each snapshot where the plan that took most of the time changed. Hover, or focus the
+          chart and use the arrow keys, to read one snapshot. The <em>Plans</em> table averages each plan over the whole
+          history; <em>Snapshots</em> lists the rows behind the chart. Times are UTC.
+        </li>
+        <li>
+          <strong>Child cursors</strong> lists the children in the shared pool with their plan, their cost per execution,
+          their state (bind-sensitive, bind-aware, retired) and the <code>V$SQL_SHARED_CURSOR</code> reasons they could not
+          share an older child. Open a child for its peeked and last captured bind values, its adaptive cursor sharing
+          buckets and selectivity ranges, and what each reason means. <em>Peeked bind values by child</em> puts the values
+          every plan was built with side by side.
+        </li>
+      </ul>
+      <p>
+        A plan hash value has the same colour in the chart and in the cursor table, and the one of the loaded plan is
+        marked. Averages per execution come from <code>DBA_HIST_SQLSTAT</code> deltas and <code>V$SQL</code> totals: a
+        snapshot that holds only the tail of a long run has time and no execution, so it has no per-execution value. AWR
+        keeps the top statements of each snapshot only; a statement that was never among them has no history. The child
+        cursors are those of the instance the script ran on.
+      </p>
     </section>
 
     <!-- ---------- Baseline ---------- -->
@@ -1108,7 +1163,7 @@ oraplanviz-agent --allow-origin http://localhost:8081</code></pre>
         <tbody>
           <tr><td><code>plan</code></td><td>compressed payload</td><td>A shared plan. Produced by <em>Share via URL</em> or <code>plan_to_url.sql</code>. Takes precedence over the two below.</td></tr>
           <tr><td><code>example</code></td><td>display name or two-digit number</td><td>Loads a bundled example, e.g. <code>?example=22</code> or <code>?example=Cardinality%20Trap%20(NL)</code>. Unknown values are ignored.</td></tr>
-          <tr><td><code>view</code></td><td><code>tree</code>, <code>tabular</code>, <code>sankey</code>, <code>flame</code> (Experimental → Flame), <code>text</code>, <code>sql</code>, <code>monitor</code>, <code>experimental</code></td><td>Opens that tab. <code>compare</code> is not supported because it needs two plans.</td></tr>
+          <tr><td><code>view</code></td><td><code>tree</code>, <code>tabular</code>, <code>sankey</code>, <code>flame</code> (Experimental → Flame), <code>text</code>, <code>sql</code>, <code>diagnostics</code>, <code>monitor</code>, <code>experimental</code></td><td>Opens that tab. <code>compare</code> is not supported because it needs two plans.</td></tr>
         </tbody>
       </table></div>
       <p>Examples: <a data-app-link data-app-query="?example=18&amp;view=flame" href="#">?example=18&amp;view=flame</a>, <a data-app-link data-app-query="?example=23&amp;view=experimental" href="#">?example=23&amp;view=experimental</a>.</p>
@@ -1124,7 +1179,7 @@ oraplanviz-agent --allow-origin http://localhost:8081</code></pre>
         <li><strong>localStorage</strong> (this browser only) holds view preferences (theme, palette, color scheme, density, panel states, column widths, client/author names for reports), your last session (loaded plans, labels, metadata bundles and annotations, restored on the next visit; <em>Start fresh</em> in the restore toast discards it) and the Recent plans list (entries can be removed one by one). It never holds API keys.</li>
         <li><strong>Page views.</strong> The hosted copy on GitHub Pages counts anonymous page views with GoatCounter; no plan data is sent. Only that build includes the counter: the Docker image, your own <code>npm run build</code> and the single-file release load no analytics script.</li>
         <li><strong>Web fonts.</strong> Every copy of the app (hosted, self-hosted, single-file) loads its fonts from Google Fonts, so Google receives a font request (IP address, browser) when the app opens. No plan data is part of it, and the app works without it.</li>
-        <li><strong>Share URLs</strong> contain the plan itself, compressed. Treat a share link like the plan text: anyone with the link has the plan. Nothing is stored server-side.</li>
+        <li><strong>Share URLs</strong> contain the plan itself, compressed. Treat a share link like the plan text: anyone with the link has the plan. Nothing is stored server-side. Bind values held in an attached metadata bundle are left out of the link; a peeked-binds section in the plan text itself is part of the plan and stays.</li>
         <li><strong>Annotations</strong> stay in this browser (session autosave) unless you export them or put them in a share link.</li>
         <li><strong>Database connector</strong> traffic stays on your machine (browser ↔ 127.0.0.1). Credentials are never sent to the app's host.</li>
         <li><strong>Agent handoff</strong> is built in the browser and copied or downloaded; it goes only where you paste it. It contains your SQL text, object names and any bind values, so review the included sections first.</li>

@@ -26,7 +26,7 @@ export const MAX_RECENT_TOTAL_CHARS = 4 * 1024 * 1024;
 export const MAX_RECENT_ENTRIES = 8;
 
 const VIEW_MODES: readonly ViewMode[] = [
-  'hierarchical', 'sankey', 'flame', 'tabular', 'text', 'sql', 'metadata',
+  'hierarchical', 'sankey', 'flame', 'tabular', 'text', 'sql', 'diagnostics', 'metadata',
   'compare', 'monitor', 'experimental', 'ai',
 ];
 

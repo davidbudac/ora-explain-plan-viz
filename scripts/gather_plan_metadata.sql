@@ -10,12 +10,17 @@
 --
 -- Usage (SQL*Plus or SQLcl, Oracle 12.2+):
 --
---   SQL> @gather_plan_metadata.sql <sql_id> [<plan_hash_value>] [<spool_file>]
+--   SQL> @gather_plan_metadata.sql <sql_id> [<plan_hash_value>] [<spool_file>] [NOBINDS]
 --   SQL> @gather_plan_metadata.sql LIST "HR.EMPLOYEES,HR.DEPARTMENTS" [<spool_file>]
 --
 --   The first form gathers metadata for all objects referenced by the SQL_ID
 --   (looks in V$SQL_PLAN first, then DBA_HIST_SQL_PLAN). The literal LIST
 --   keyword switches to manual-object-list mode.
+--
+--   NOBINDS is an optional keyword for the first form, accepted in place of
+--   any optional argument (e.g. @gather_plan_metadata.sql <sql_id> NOBINDS):
+--   the bundle then names the statement's bind variables and their types but
+--   leaves their values out.
 --
 --   The script spools its own output: the bundle is written to <spool_file>
 --   (default bundle.json in the current directory). No manual SPOOL needed.
@@ -36,6 +41,16 @@
 --   Bundle version 3 additionally reads DBA_TAB_HISTOGRAMS (falls back to
 --   ALL_TAB_HISTOGRAMS) for per-column histogram endpoints, again degrading
 --   to a coverage warning rather than failing the gather.
+--
+--   Bundle version 4 adds two SQL_ID-mode sections about the statement itself:
+--   "cursors" - its child cursors from V$SQL, with V$SQL_SHARED_CURSOR
+--   mismatch reasons, peeked binds (V$SQL_PLAN.OTHER_XML), captured binds
+--   (V$SQL_BIND_CAPTURE) and adaptive cursor sharing data (V$SQL_CS_HISTOGRAM,
+--   V$SQL_CS_SELECTIVITY); and "sql_history" - per-snapshot, per-plan
+--   statistics from DBA_HIST_SQLSTAT / DBA_HIST_SNAPSHOT. The AWR views need
+--   the Diagnostics Pack: "sql_history" is skipped when
+--   control_management_pack_access does not include DIAGNOSTIC. Bind values
+--   are application data and are part of the bundle unless NOBINDS is given.
 --
 -- This script is read-only against the data dictionary.
 --------------------------------------------------------------------------------
@@ -60,23 +75,33 @@ SET VERIFY OFF
 -- plain comments - running this file directly ignores them.
 
 -- Positional arguments: SQL_ID or LIST, then either plan_hash/spool or
--- object_list/spool. Args 2 and 3 are optional - default them to empty via
--- the zero-row NEW_VALUE idiom so SQL*Plus never prompts for them.
+-- object_list/spool, then the NOBINDS keyword. Args 2 to 4 are optional -
+-- default them to empty via the zero-row NEW_VALUE idiom so SQL*Plus never
+-- prompts for them.
 -- @@GEN:ARGS:BEGIN@@
 SET TERMOUT OFF
 COLUMN 2 NEW_VALUE 2 NOPRINT
 COLUMN 3 NEW_VALUE 3 NOPRINT
-SELECT NULL "2", NULL "3" FROM dual WHERE 1 = 2;
+COLUMN 4 NEW_VALUE 4 NOPRINT
+SELECT NULL "2", NULL "3", NULL "4" FROM dual WHERE 1 = 2;
 SET TERMOUT ON
 
 DEFINE arg1 = "&1"
 DEFINE arg2 = "&2"
 DEFINE arg3 = "&3"
+DEFINE arg4 = "&4"
 
--- Spool target: optional third argument, default bundle.json
+-- Spool target: optional third argument, default bundle.json. NOBINDS may
+-- stand in place of any optional argument: the slot it takes counts as empty,
+-- and arg4 ends up as NOBINDS or empty - the only form the PL/SQL block reads.
 SET TERMOUT OFF
 COLUMN spool_target NEW_VALUE spool_target NOPRINT
-SELECT NVL(TRIM('&arg3'), 'bundle.json') AS spool_target FROM dual;
+COLUMN arg4 NEW_VALUE arg4 NOPRINT
+SELECT NVL(TRIM(CASE WHEN UPPER(TRIM('&arg3')) = 'NOBINDS' THEN NULL ELSE '&arg3' END),
+           'bundle.json') AS spool_target,
+       CASE WHEN 'NOBINDS' IN (UPPER(TRIM('&arg2')), UPPER(TRIM('&arg3')), UPPER(TRIM('&arg4')))
+            THEN 'NOBINDS' END AS arg4
+  FROM dual;
 SET TERMOUT ON
 -- @@GEN:ARGS:END@@
 
@@ -93,6 +118,7 @@ DECLARE
   g_sql_id          VARCHAR2(32) := NULL;
   g_plan_hash       NUMBER := NULL;
   g_manual_list     VARCHAR2(4000) := NULL;
+  g_bind_values     BOOLEAN := TRUE;          -- FALSE with the NOBINDS keyword
 
   g_container       VARCHAR2(128);
   g_db_name         VARCHAR2(128);
@@ -1718,6 +1744,640 @@ DECLARE
     DBMS_LOB.APPEND(p_buffer, '}');
   END;
 
+  -- A decimal held as text (V$SQL_CS_SELECTIVITY keeps its bounds in VARCHAR2
+  -- columns) as a JSON number, or null when it does not parse.
+  FUNCTION js_number_text(p_value IN VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN js_number(TO_NUMBER(REPLACE(TRIM(p_value), ',', '.'),
+      '99999999999999999999D99999999999999999999', 'NLS_NUMERIC_CHARACTERS=''.,'''));
+  EXCEPTION
+    WHEN OTHERS THEN RETURN 'null';
+  END;
+
+  -- V$SQL.FIRST_LOAD_TIME / LAST_LOAD_TIME are text ('YYYY-MM-DD/HH24:MI:SS').
+  FUNCTION js_load_time(p_value IN VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN js_iso_ts(TO_DATE(p_value, 'YYYY-MM-DD/HH24:MI:SS'));
+  EXCEPTION
+    WHEN OTHERS THEN RETURN 'null';
+  END;
+
+  -- AWR history of the statement (SQL_ID mode only, bundle version 4): one row
+  -- per snapshot, instance and plan hash value from DBA_HIST_SQLSTAT, every
+  -- plan the statement ever ran with - not only the one named on the command
+  -- line. Emitted columnar ("columns" + "rows") because a month of 15-minute
+  -- snapshots is a few thousand rows. The newest c_max_rows rows are kept and
+  -- printed oldest first.
+  --
+  -- DBA_HIST_SQLSTAT needs the Diagnostics Pack: the section is skipped, with a
+  -- coverage warning, when control_management_pack_access excludes it. A
+  -- statement that never made AWR's top SQL simply has no rows.
+  PROCEDURE write_sql_history(p_buffer IN OUT NOCOPY CLOB) IS
+    c_max_rows  CONSTANT PLS_INTEGER := 2000;
+    l_pack      VARCHAR2(4000);
+    l_con_dbid  NUMBER;
+    l_dbid      NUMBER;
+    l_interval  NUMBER;                       -- snapshot interval, minutes
+    l_retention NUMBER;                       -- retention, days
+    l_truncated BOOLEAN := FALSE;
+    l_last      PLS_INTEGER;
+
+    TYPE t_hist IS RECORD (
+      snap_id          NUMBER,
+      instance_number  NUMBER,
+      begin_time       DATE,
+      end_time         DATE,
+      plan_hash_value  NUMBER,
+      executions       NUMBER,
+      elapsed_time     NUMBER,
+      cpu_time         NUMBER,
+      buffer_gets      NUMBER,
+      disk_reads       NUMBER,
+      rows_processed   NUMBER,
+      iowait           NUMBER,
+      clwait           NUMBER,
+      apwait           NUMBER,
+      ccwait           NUMBER,
+      parse_calls      NUMBER,
+      fetches          NUMBER,
+      end_of_fetch     NUMBER,
+      px_executions    NUMBER,
+      read_bytes       NUMBER,
+      write_bytes      NUMBER,
+      loads            NUMBER,
+      invalidations    NUMBER,
+      version_count    NUMBER,
+      optimizer_cost   NUMBER,
+      sql_profile      VARCHAR2(128),
+      parsing_schema   VARCHAR2(128)
+    );
+    TYPE t_hist_tab IS TABLE OF t_hist;
+    l_rows t_hist_tab := t_hist_tab();
+  BEGIN
+    BEGIN
+      EXECUTE IMMEDIATE
+        'SELECT UPPER(value) FROM v$parameter WHERE name = ''control_management_pack_access'''
+        INTO l_pack;
+    EXCEPTION
+      WHEN OTHERS THEN l_pack := NULL;
+    END;
+    IF l_pack IS NOT NULL AND INSTR(l_pack, 'DIAGNOSTIC') = 0 THEN
+      add_warning(NVL(g_sql_id, '(no sql_id)'),
+        'AWR history skipped: control_management_pack_access is ' || l_pack
+        || ' and DBA_HIST_SQLSTAT needs the Diagnostics Pack.');
+      DBMS_LOB.APPEND(p_buffer, '"sql_history":null');
+      RETURN;
+    END IF;
+
+    -- A PDB sees AWR rows flushed by the CDB (DBID of the CDB) and, when PDB
+    -- snapshots are on, by itself (its own DBID): CON_DBID is this container
+    -- in both. Imported AWR data carries a foreign DBID. Keep one DBID - the
+    -- one with the most snapshots of this statement - so no interval is
+    -- counted twice.
+    BEGIN
+      EXECUTE IMMEDIATE 'SELECT con_dbid FROM v$database' INTO l_con_dbid;
+    EXCEPTION
+      WHEN OTHERS THEN l_con_dbid := NULL;
+    END;
+
+    BEGIN
+      BEGIN
+        EXECUTE IMMEDIATE
+          'SELECT dbid FROM (SELECT dbid, COUNT(*) AS cnt FROM dba_hist_sqlstat '
+          || 'WHERE sql_id = :1 AND (:2 IS NULL OR con_dbid = :3) '
+          || 'GROUP BY dbid ORDER BY cnt DESC, dbid) WHERE ROWNUM = 1'
+          INTO l_dbid USING g_sql_id, l_con_dbid, l_con_dbid;
+      EXCEPTION
+        WHEN NO_DATA_FOUND THEN l_dbid := NULL;
+      END;
+
+      IF l_dbid IS NOT NULL THEN
+        EXECUTE IMMEDIATE
+          'SELECT * FROM (SELECT s.snap_id, s.instance_number, '
+          || 'CAST(sn.begin_interval_time AS DATE), CAST(sn.end_interval_time AS DATE), '
+          || 's.plan_hash_value, s.executions_delta, s.elapsed_time_delta, s.cpu_time_delta, '
+          || 's.buffer_gets_delta, s.disk_reads_delta, s.rows_processed_delta, '
+          || 's.iowait_delta, s.clwait_delta, s.apwait_delta, s.ccwait_delta, '
+          || 's.parse_calls_delta, s.fetches_delta, s.end_of_fetch_count_delta, '
+          || 's.px_servers_execs_delta, s.physical_read_bytes_delta, s.physical_write_bytes_delta, '
+          || 's.loads_delta, s.invalidations_delta, s.version_count, s.optimizer_cost, '
+          || 's.sql_profile, s.parsing_schema_name '
+          || 'FROM dba_hist_sqlstat s JOIN dba_hist_snapshot sn '
+          || 'ON sn.dbid = s.dbid AND sn.instance_number = s.instance_number AND sn.snap_id = s.snap_id '
+          || 'WHERE s.sql_id = :1 AND s.dbid = :2 AND (:3 IS NULL OR s.con_dbid = :4) '
+          || 'ORDER BY s.snap_id DESC, s.instance_number, s.plan_hash_value) '
+          || 'WHERE ROWNUM <= :5'
+          BULK COLLECT INTO l_rows
+          USING g_sql_id, l_dbid, l_con_dbid, l_con_dbid, c_max_rows + 1;
+      END IF;
+    EXCEPTION
+      WHEN OTHERS THEN
+        add_warning(NVL(g_sql_id, '(no sql_id)'), 'DBA_HIST_SQLSTAT query failed: ' || SQLERRM);
+        DBMS_LOB.APPEND(p_buffer, '"sql_history":null');
+        RETURN;
+    END;
+
+    l_last := l_rows.COUNT;
+    IF l_last > c_max_rows THEN
+      l_truncated := TRUE;
+      l_last := c_max_rows;
+    END IF;
+
+    IF l_dbid IS NOT NULL THEN
+      BEGIN
+        EXECUTE IMMEDIATE
+          'SELECT EXTRACT(DAY FROM snap_interval) * 1440 + EXTRACT(HOUR FROM snap_interval) * 60 '
+          || '+ EXTRACT(MINUTE FROM snap_interval), EXTRACT(DAY FROM retention) '
+          || 'FROM dba_hist_wr_control WHERE dbid = :1 AND ROWNUM = 1'
+          INTO l_interval, l_retention USING l_dbid;
+      EXCEPTION
+        WHEN OTHERS THEN
+          l_interval := NULL;
+          l_retention := NULL;
+      END;
+    END IF;
+
+    DBMS_LOB.APPEND(p_buffer,
+      '"sql_history":{'
+      || '"source":"DBA_HIST_SQLSTAT"'
+      || ',"dbid":' || js_number(l_dbid)
+      || ',"snap_interval_minutes":' || js_number(l_interval)
+      || ',"retention_days":' || js_number(l_retention)
+      || ',"truncated":' || js_bool(l_truncated)
+      || ',"columns":["snap_id","instance_number","begin_time","end_time","plan_hash_value"'
+      || ',"executions","elapsed_us","cpu_us","buffer_gets","disk_reads","rows_processed"'
+      || ',"io_wait_us","cluster_wait_us","application_wait_us","concurrency_wait_us"'
+      || ',"parse_calls","fetches","end_of_fetch_count","px_servers_executions"'
+      || ',"physical_read_bytes","physical_write_bytes","loads","invalidations"'
+      || ',"version_count","optimizer_cost","sql_profile","parsing_schema_name"]'
+      || ',"rows":['
+    );
+    -- Fetched newest first (so the cap keeps the newest); printed oldest first.
+    FOR i IN REVERSE 1 .. l_last LOOP
+      IF i < l_last THEN DBMS_LOB.APPEND(p_buffer, ','); END IF;
+      DBMS_LOB.APPEND(p_buffer,
+        '[' || js_number(l_rows(i).snap_id)
+        || ',' || js_number(l_rows(i).instance_number)
+        || ',' || js_iso_ts(l_rows(i).begin_time)
+        || ',' || js_iso_ts(l_rows(i).end_time)
+        || ',' || js_number(l_rows(i).plan_hash_value)
+        || ',' || js_number(l_rows(i).executions)
+        || ',' || js_number(l_rows(i).elapsed_time)
+        || ',' || js_number(l_rows(i).cpu_time)
+        || ',' || js_number(l_rows(i).buffer_gets)
+        || ',' || js_number(l_rows(i).disk_reads)
+        || ',' || js_number(l_rows(i).rows_processed)
+        || ',' || js_number(l_rows(i).iowait)
+        || ',' || js_number(l_rows(i).clwait)
+        || ',' || js_number(l_rows(i).apwait)
+        || ',' || js_number(l_rows(i).ccwait)
+        || ',' || js_number(l_rows(i).parse_calls)
+        || ',' || js_number(l_rows(i).fetches)
+        || ',' || js_number(l_rows(i).end_of_fetch)
+        || ',' || js_number(l_rows(i).px_executions)
+        || ',' || js_number(l_rows(i).read_bytes)
+        || ',' || js_number(l_rows(i).write_bytes)
+        || ',' || js_number(l_rows(i).loads)
+        || ',' || js_number(l_rows(i).invalidations)
+        || ',' || js_number(l_rows(i).version_count)
+        || ',' || js_number(l_rows(i).optimizer_cost)
+        || ',' || js_string(l_rows(i).sql_profile)
+        || ',' || js_string(l_rows(i).parsing_schema)
+        || ']'
+      );
+    END LOOP;
+    DBMS_LOB.APPEND(p_buffer, ']}');
+  END;
+
+  -- Child cursors of the statement in this instance's shared pool (SQL_ID mode
+  -- only, bundle version 4): per-child cumulative statistics from V$SQL, why
+  -- each child could not share an existing one (V$SQL_SHARED_CURSOR), the binds
+  -- it was optimized for (peeked, from V$SQL_PLAN.OTHER_XML) and the binds last
+  -- captured (V$SQL_BIND_CAPTURE), and the adaptive cursor sharing histogram
+  -- and selectivity ranges (V$SQL_CS_*). All free views. The c_max_children
+  -- most recently active children are kept; every sub-query is best-effort and
+  -- degrades to a coverage warning.
+  --
+  -- Bind values are application data: they are in the bundle on purpose,
+  -- clipped to c_max_value characters. With the NOBINDS keyword the binds keep
+  -- their name, position and type and every value is null
+  -- ("bind_values_included":false tells that apart from NULL binds).
+  PROCEDURE write_cursors(p_buffer IN OUT NOCOPY CLOB) IS
+    c_max_children CONSTANT PLS_INTEGER := 100;
+    c_max_value    CONSTANT PLS_INTEGER := 400;
+    c_max_list     CONSTANT PLS_INTEGER := 30000;   -- bytes of rendered JSON per child and list
+
+    l_total    NUMBER := 0;
+    l_clipped  BOOLEAN := FALSE;
+
+    TYPE t_child IS RECORD (
+      child_number           NUMBER,
+      plan_hash_value        NUMBER,
+      full_plan_hash_value   NUMBER,
+      executions             NUMBER,
+      elapsed_time           NUMBER,
+      cpu_time               NUMBER,
+      buffer_gets            NUMBER,
+      disk_reads             NUMBER,
+      rows_processed         NUMBER,
+      parse_calls            NUMBER,
+      fetches                NUMBER,
+      end_of_fetch_count     NUMBER,
+      loads                  NUMBER,
+      invalidations          NUMBER,
+      px_servers_executions  NUMBER,
+      user_io_wait_time      NUMBER,
+      concurrency_wait_time  NUMBER,
+      application_wait_time  NUMBER,
+      cluster_wait_time      NUMBER,
+      physical_read_bytes    NUMBER,
+      sharable_mem           NUMBER,
+      first_load_time        VARCHAR2(64),
+      last_load_time         VARCHAR2(64),
+      last_active_time       DATE,
+      is_bind_sensitive      VARCHAR2(1),
+      is_bind_aware          VARCHAR2(1),
+      is_shareable           VARCHAR2(1),
+      is_obsolete            VARCHAR2(1),
+      is_reoptimizable       VARCHAR2(1),
+      is_resolved_adaptive   VARCHAR2(1),
+      sql_profile            VARCHAR2(128),
+      sql_patch              VARCHAR2(128),
+      sql_plan_baseline      VARCHAR2(128),
+      parsing_schema_name    VARCHAR2(128),
+      optimizer_mode         VARCHAR2(32),
+      optimizer_cost         NUMBER,
+      optimizer_env_hash     NUMBER,
+      object_status          VARCHAR2(64)
+    );
+    TYPE t_child_tab IS TABLE OF t_child;
+    l_children t_child_tab := t_child_tab();
+
+    -- Rendered JSON array bodies, keyed by child number.
+    TYPE t_json_by_child IS TABLE OF VARCHAR2(32767) INDEX BY PLS_INTEGER;
+    TYPE t_flag_by_child IS TABLE OF BOOLEAN INDEX BY PLS_INTEGER;
+    l_keep       t_flag_by_child;
+    l_mismatches t_json_by_child;
+    l_reasons    t_json_by_child;
+    l_peeked     t_json_by_child;
+    l_captured   t_json_by_child;
+    l_cs_hist    t_json_by_child;
+    l_cs_sel     t_json_by_child;
+
+    PROCEDURE add_item(
+      p_list  IN OUT NOCOPY t_json_by_child,
+      p_child IN NUMBER,
+      p_json  IN VARCHAR2
+    ) IS
+    BEGIN
+      IF p_child IS NULL OR NOT l_keep.EXISTS(p_child) THEN
+        RETURN;
+      END IF;
+      IF NOT p_list.EXISTS(p_child) THEN
+        p_list(p_child) := p_json;
+      ELSIF LENGTHB(p_list(p_child)) + LENGTHB(p_json) < c_max_list THEN
+        p_list(p_child) := p_list(p_child) || ',' || p_json;
+      ELSE
+        l_clipped := TRUE;
+      END IF;
+    END;
+
+    FUNCTION js_bind_value(p_value IN VARCHAR2) RETURN VARCHAR2 IS
+    BEGIN
+      IF NOT g_bind_values THEN
+        RETURN 'null';
+      END IF;
+      RETURN js_string(SUBSTR(p_value, 1, c_max_value));
+    END;
+
+    FUNCTION js_list(p_list IN t_json_by_child, p_child IN NUMBER) RETURN VARCHAR2 IS
+    BEGIN
+      IF p_list.EXISTS(p_child) THEN
+        RETURN '[' || p_list(p_child) || ']';
+      END IF;
+      RETURN '[]';
+    END;
+
+    -- V$SQL_SHARED_CURSOR has one Y/N column per mismatch reason and the set
+    -- grows with every release, so the columns are discovered with DBMS_SQL
+    -- rather than named. REASON is an XML fragment; its <reason> texts carry
+    -- the detail (e.g. "Bind mismatch(33)").
+    PROCEDURE load_mismatches IS
+      l_cur      INTEGER;
+      l_cols     DBMS_SQL.DESC_TAB;
+      l_ncols    INTEGER;
+      l_ignore   INTEGER;
+      l_is_flag  t_flag_by_child;             -- keyed by column position here
+      l_child_at PLS_INTEGER := 0;
+      l_xml_at   PLS_INTEGER := 0;
+      l_child    NUMBER;
+      l_flag     VARCHAR2(1);
+      l_xml      CLOB;
+      l_text     VARCHAR2(4000);
+      l_reason   VARCHAR2(4000);
+      l_seen     VARCHAR2(32767);
+    BEGIN
+      l_cur := DBMS_SQL.OPEN_CURSOR;
+      DBMS_SQL.PARSE(l_cur,
+        'SELECT * FROM v$sql_shared_cursor WHERE sql_id = :sid', DBMS_SQL.NATIVE);
+      DBMS_SQL.BIND_VARIABLE(l_cur, ':sid', g_sql_id);
+      DBMS_SQL.DESCRIBE_COLUMNS(l_cur, l_ncols, l_cols);
+      FOR i IN 1 .. l_ncols LOOP
+        IF l_cols(i).col_name = 'CHILD_NUMBER' THEN
+          l_child_at := i;
+          DBMS_SQL.DEFINE_COLUMN(l_cur, i, l_child);
+        ELSIF l_cols(i).col_name = 'REASON' THEN
+          l_xml_at := i;
+          DBMS_SQL.DEFINE_COLUMN(l_cur, i, l_xml);
+        ELSIF l_cols(i).col_type = 1 AND l_cols(i).col_max_len = 1 THEN
+          l_is_flag(i) := TRUE;
+          DBMS_SQL.DEFINE_COLUMN(l_cur, i, l_flag, 1);
+        END IF;
+      END LOOP;
+      l_ignore := DBMS_SQL.EXECUTE(l_cur);
+      WHILE DBMS_SQL.FETCH_ROWS(l_cur) > 0 LOOP
+        IF l_child_at > 0 THEN
+          DBMS_SQL.COLUMN_VALUE(l_cur, l_child_at, l_child);
+        END IF;
+        FOR i IN 1 .. l_ncols LOOP
+          IF l_is_flag.EXISTS(i) THEN
+            DBMS_SQL.COLUMN_VALUE(l_cur, i, l_flag);
+            IF l_flag = 'Y' THEN
+              add_item(l_mismatches, l_child, js_string(l_cols(i).col_name));
+            END IF;
+          END IF;
+        END LOOP;
+        IF l_xml_at > 0 THEN
+          DBMS_SQL.COLUMN_VALUE(l_cur, l_xml_at, l_xml);
+          IF l_xml IS NOT NULL AND DBMS_LOB.GETLENGTH(l_xml) > 0 THEN
+            l_text := DBMS_LOB.SUBSTR(l_xml, 4000, 1);
+            l_seen := '|';
+            FOR n IN 1 .. 20 LOOP
+              l_reason := REGEXP_SUBSTR(l_text, '<reason>([^<]*)</reason>', 1, n, NULL, 1);
+              EXIT WHEN l_reason IS NULL;
+              IF INSTR(l_seen, '|' || l_reason || '|') = 0 THEN
+                l_seen := l_seen || l_reason || '|';
+                add_item(l_reasons, l_child, js_string(l_reason));
+              END IF;
+            END LOOP;
+          END IF;
+        END IF;
+      END LOOP;
+      DBMS_SQL.CLOSE_CURSOR(l_cur);
+    EXCEPTION
+      WHEN OTHERS THEN
+        IF DBMS_SQL.IS_OPEN(l_cur) THEN
+          DBMS_SQL.CLOSE_CURSOR(l_cur);
+        END IF;
+        add_warning(NVL(g_sql_id, '(no sql_id)'), 'V$SQL_SHARED_CURSOR query failed: ' || SQLERRM);
+    END;
+
+    -- Peeked binds: the values the optimizer saw when it built each child,
+    -- stored raw in the plan's OTHER_XML (<peeked_binds><bind dty= ...>hex).
+    PROCEDURE load_peeked_binds IS
+      l_rc    SYS_REFCURSOR;
+      l_child NUMBER;
+      l_name  VARCHAR2(128);
+      l_pos   NUMBER;
+      l_dty   NUMBER;
+      l_hex   VARCHAR2(4000);
+      l_type  VARCHAR2(64);
+      l_value VARCHAR2(4000);
+    BEGIN
+      OPEN l_rc FOR
+        'SELECT p.child_number, x.nam, x.pos, x.dty, x.val '
+        || 'FROM v$sql_plan p, XMLTABLE(''/other_xml/peeked_binds/bind'' '
+        || 'PASSING XMLTYPE(p.other_xml) COLUMNS '
+        || 'nam VARCHAR2(128) PATH ''@nam'', pos NUMBER PATH ''@pos'', '
+        || 'dty NUMBER PATH ''@dty'', val VARCHAR2(4000) PATH ''text()'') x '
+        || 'WHERE p.sql_id = :1 AND p.other_xml IS NOT NULL '
+        || 'ORDER BY p.child_number, x.pos'
+        USING g_sql_id;
+      LOOP
+        FETCH l_rc INTO l_child, l_name, l_pos, l_dty, l_hex;
+        EXIT WHEN l_rc%NOTFOUND;
+        l_type := CASE l_dty
+                    WHEN 1   THEN 'VARCHAR2'
+                    WHEN 2   THEN 'NUMBER'
+                    WHEN 12  THEN 'DATE'
+                    WHEN 23  THEN 'RAW'
+                    WHEN 96  THEN 'CHAR'
+                    WHEN 100 THEN 'BINARY_FLOAT'
+                    WHEN 101 THEN 'BINARY_DOUBLE'
+                    WHEN 180 THEN 'TIMESTAMP'
+                    WHEN 181 THEN 'TIMESTAMP WITH TIME ZONE'
+                    WHEN 231 THEN 'TIMESTAMP WITH LOCAL TIME ZONE'
+                    ELSE 'TYPE ' || TO_CHAR(l_dty)
+                  END;
+        -- Types the raw decoder understands; anything else stays as hex.
+        IF l_hex IS NOT NULL AND l_dty IN (1, 2, 12, 96, 180, 181, 231) THEN
+          BEGIN
+            l_value := decode_raw_value(HEXTORAW(l_hex), l_type);
+          EXCEPTION
+            WHEN OTHERS THEN l_value := l_hex;
+          END;
+        ELSE
+          l_value := l_hex;
+        END IF;
+        add_item(l_peeked, l_child,
+          '{"name":' || js_string(l_name)
+          || ',"position":' || js_number(l_pos)
+          || ',"datatype":' || js_string(l_type)
+          || ',"value":' || js_bind_value(l_value)
+          || '}');
+      END LOOP;
+      CLOSE l_rc;
+    EXCEPTION
+      WHEN OTHERS THEN
+        IF l_rc%ISOPEN THEN CLOSE l_rc; END IF;
+        add_warning(NVL(g_sql_id, '(no sql_id)'), 'Peeked binds (V$SQL_PLAN.OTHER_XML) query failed: ' || SQLERRM);
+    END;
+
+    PROCEDURE load_captured_binds IS
+      l_rc       SYS_REFCURSOR;
+      l_child    NUMBER;
+      l_name     VARCHAR2(128);
+      l_pos      NUMBER;
+      l_type     VARCHAR2(64);
+      l_was      VARCHAR2(3);
+      l_at       DATE;
+      l_value    VARCHAR2(4000);
+    BEGIN
+      OPEN l_rc FOR
+        -- VALUE_STRING prints a DATE as MM/DD/YYYY and is NULL for a TIMESTAMP:
+        -- read both from VALUE_ANYDATA, in the same ISO form as peeked binds.
+        'SELECT child_number, name, position, datatype_string, was_captured, last_captured, '
+        || 'CASE WHEN value_anydata IS NULL THEN value_string '
+        || 'WHEN datatype_string = ''DATE'' THEN '
+        || 'TO_CHAR(ANYDATA.ACCESSDATE(value_anydata), ''YYYY-MM-DD"T"HH24:MI:SS'') '
+        || 'WHEN datatype_string LIKE ''TIMESTAMP%'' AND datatype_string NOT LIKE ''%ZONE%'' THEN '
+        || 'TO_CHAR(ANYDATA.ACCESSTIMESTAMP(value_anydata), ''YYYY-MM-DD"T"HH24:MI:SS.FF3'') '
+        || 'ELSE value_string END '
+        || 'FROM v$sql_bind_capture WHERE sql_id = :1 ORDER BY child_number, position'
+        USING g_sql_id;
+      LOOP
+        FETCH l_rc INTO l_child, l_name, l_pos, l_type, l_was, l_at, l_value;
+        EXIT WHEN l_rc%NOTFOUND;
+        add_item(l_captured, l_child,
+          '{"name":' || js_string(l_name)
+          || ',"position":' || js_number(l_pos)
+          || ',"datatype":' || js_string(l_type)
+          || ',"captured":' || js_bool(l_was = 'YES')
+          || ',"captured_at":' || js_iso_ts(l_at)
+          || ',"value":' || js_bind_value(l_value)
+          || '}');
+      END LOOP;
+      CLOSE l_rc;
+    EXCEPTION
+      WHEN OTHERS THEN
+        IF l_rc%ISOPEN THEN CLOSE l_rc; END IF;
+        add_warning(NVL(g_sql_id, '(no sql_id)'), 'V$SQL_BIND_CAPTURE query failed: ' || SQLERRM);
+    END;
+
+    -- Adaptive cursor sharing: executions per rows-processed bucket, and the
+    -- selectivity range each bind-aware child covers.
+    PROCEDURE load_cursor_sharing IS
+      l_rc     SYS_REFCURSOR;
+      l_child  NUMBER;
+      l_bucket NUMBER;
+      l_count  NUMBER;
+      l_pred   VARCHAR2(4000);
+      l_range  NUMBER;
+      l_low    VARCHAR2(64);
+      l_high   VARCHAR2(64);
+    BEGIN
+      OPEN l_rc FOR
+        'SELECT child_number, bucket_id, "COUNT" FROM v$sql_cs_histogram '
+        || 'WHERE sql_id = :1 ORDER BY child_number, bucket_id'
+        USING g_sql_id;
+      LOOP
+        FETCH l_rc INTO l_child, l_bucket, l_count;
+        EXIT WHEN l_rc%NOTFOUND;
+        add_item(l_cs_hist, l_child,
+          '{"bucket":' || js_number(l_bucket) || ',"count":' || js_number(l_count) || '}');
+      END LOOP;
+      CLOSE l_rc;
+
+      OPEN l_rc FOR
+        'SELECT child_number, predicate, range_id, low, high FROM v$sql_cs_selectivity '
+        || 'WHERE sql_id = :1 ORDER BY child_number, predicate, range_id'
+        USING g_sql_id;
+      LOOP
+        FETCH l_rc INTO l_child, l_pred, l_range, l_low, l_high;
+        EXIT WHEN l_rc%NOTFOUND;
+        add_item(l_cs_sel, l_child,
+          '{"predicate":' || js_string(l_pred)
+          || ',"range_id":' || js_number(l_range)
+          || ',"low":' || js_number_text(l_low)
+          || ',"high":' || js_number_text(l_high)
+          || '}');
+      END LOOP;
+      CLOSE l_rc;
+    EXCEPTION
+      WHEN OTHERS THEN
+        IF l_rc%ISOPEN THEN CLOSE l_rc; END IF;
+        add_warning(NVL(g_sql_id, '(no sql_id)'), 'V$SQL_CS_* query failed: ' || SQLERRM);
+    END;
+  BEGIN
+    BEGIN
+      EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM v$sql WHERE sql_id = :1'
+        INTO l_total USING g_sql_id;
+      EXECUTE IMMEDIATE
+        'SELECT * FROM (SELECT * FROM (SELECT child_number, plan_hash_value, full_plan_hash_value, '
+        || 'executions, elapsed_time, cpu_time, buffer_gets, disk_reads, rows_processed, '
+        || 'parse_calls, fetches, end_of_fetch_count, loads, invalidations, px_servers_executions, '
+        || 'user_io_wait_time, concurrency_wait_time, application_wait_time, cluster_wait_time, '
+        || 'physical_read_bytes, sharable_mem, first_load_time, last_load_time, last_active_time, '
+        || 'is_bind_sensitive, is_bind_aware, is_shareable, is_obsolete, is_reoptimizable, '
+        || 'is_resolved_adaptive_plan, sql_profile, sql_patch, sql_plan_baseline, '
+        || 'parsing_schema_name, optimizer_mode, optimizer_cost, optimizer_env_hash_value, '
+        || 'object_status FROM v$sql WHERE sql_id = :1 '
+        || 'ORDER BY last_active_time DESC NULLS LAST, child_number DESC) '
+        || 'WHERE ROWNUM <= :2) ORDER BY child_number'
+        BULK COLLECT INTO l_children USING g_sql_id, c_max_children;
+    EXCEPTION
+      WHEN OTHERS THEN
+        add_warning(NVL(g_sql_id, '(no sql_id)'), 'V$SQL query failed: ' || SQLERRM);
+        DBMS_LOB.APPEND(p_buffer, '"cursors":null');
+        RETURN;
+    END;
+
+    FOR i IN 1 .. l_children.COUNT LOOP
+      l_keep(l_children(i).child_number) := TRUE;
+    END LOOP;
+
+    IF l_children.COUNT > 0 THEN
+      load_mismatches;
+      load_peeked_binds;
+      load_captured_binds;
+      load_cursor_sharing;
+    END IF;
+    IF l_clipped THEN
+      add_warning(NVL(g_sql_id, '(no sql_id)'),
+        'Some per-child lists (binds, mismatch reasons) were clipped to keep the bundle small.');
+    END IF;
+
+    DBMS_LOB.APPEND(p_buffer,
+      '"cursors":{'
+      || '"version_count":' || js_number(l_total)
+      || ',"truncated":' || js_bool(l_total > l_children.COUNT)
+      || ',"bind_values_included":' || js_bool(g_bind_values)
+      || ',"children":['
+    );
+    FOR i IN 1 .. l_children.COUNT LOOP
+      IF i > 1 THEN DBMS_LOB.APPEND(p_buffer, ','); END IF;
+      DBMS_LOB.APPEND(p_buffer,
+        '{"child_number":' || js_number(l_children(i).child_number)
+        || ',"plan_hash_value":' || js_number(l_children(i).plan_hash_value)
+        || ',"full_plan_hash_value":' || js_number(l_children(i).full_plan_hash_value)
+        || ',"executions":' || js_number(l_children(i).executions)
+        || ',"elapsed_us":' || js_number(l_children(i).elapsed_time)
+        || ',"cpu_us":' || js_number(l_children(i).cpu_time)
+        || ',"buffer_gets":' || js_number(l_children(i).buffer_gets)
+        || ',"disk_reads":' || js_number(l_children(i).disk_reads)
+        || ',"rows_processed":' || js_number(l_children(i).rows_processed)
+        || ',"parse_calls":' || js_number(l_children(i).parse_calls)
+        || ',"fetches":' || js_number(l_children(i).fetches)
+        || ',"end_of_fetch_count":' || js_number(l_children(i).end_of_fetch_count)
+        || ',"loads":' || js_number(l_children(i).loads)
+        || ',"invalidations":' || js_number(l_children(i).invalidations)
+        || ',"px_servers_executions":' || js_number(l_children(i).px_servers_executions)
+        || ',"io_wait_us":' || js_number(l_children(i).user_io_wait_time)
+        || ',"concurrency_wait_us":' || js_number(l_children(i).concurrency_wait_time)
+        || ',"application_wait_us":' || js_number(l_children(i).application_wait_time)
+        || ',"cluster_wait_us":' || js_number(l_children(i).cluster_wait_time)
+        || ',"physical_read_bytes":' || js_number(l_children(i).physical_read_bytes)
+        || ',"sharable_mem":' || js_number(l_children(i).sharable_mem)
+        || ',"first_load_time":' || js_load_time(l_children(i).first_load_time)
+        || ',"last_load_time":' || js_load_time(l_children(i).last_load_time)
+        || ',"last_active_time":' || js_iso_ts(l_children(i).last_active_time)
+        || ',"is_bind_sensitive":' || js_bool(l_children(i).is_bind_sensitive = 'Y')
+        || ',"is_bind_aware":' || js_bool(l_children(i).is_bind_aware = 'Y')
+        || ',"is_shareable":' || js_bool(l_children(i).is_shareable = 'Y')
+        || ',"is_obsolete":' || js_bool(l_children(i).is_obsolete = 'Y')
+        || ',"is_reoptimizable":' || js_bool(l_children(i).is_reoptimizable = 'Y')
+        || ',"is_resolved_adaptive_plan":' || js_bool(l_children(i).is_resolved_adaptive = 'Y')
+        || ',"sql_profile":' || js_string(l_children(i).sql_profile)
+        || ',"sql_patch":' || js_string(l_children(i).sql_patch)
+        || ',"sql_plan_baseline":' || js_string(l_children(i).sql_plan_baseline)
+        || ',"parsing_schema_name":' || js_string(l_children(i).parsing_schema_name)
+        || ',"optimizer_mode":' || js_string(l_children(i).optimizer_mode)
+        || ',"optimizer_cost":' || js_number(l_children(i).optimizer_cost)
+        || ',"optimizer_env_hash_value":' || js_number(l_children(i).optimizer_env_hash)
+        || ',"object_status":' || js_string(l_children(i).object_status)
+      );
+      -- The lists can each be close to 32K: append them one at a time.
+      DBMS_LOB.APPEND(p_buffer, ',"mismatches":' || js_list(l_mismatches, l_children(i).child_number));
+      DBMS_LOB.APPEND(p_buffer, ',"reasons":' || js_list(l_reasons, l_children(i).child_number));
+      DBMS_LOB.APPEND(p_buffer, ',"peeked_binds":' || js_list(l_peeked, l_children(i).child_number));
+      DBMS_LOB.APPEND(p_buffer, ',"captured_binds":' || js_list(l_captured, l_children(i).child_number));
+      DBMS_LOB.APPEND(p_buffer, ',"cs_histogram":' || js_list(l_cs_hist, l_children(i).child_number));
+      DBMS_LOB.APPEND(p_buffer, ',"cs_selectivity":' || js_list(l_cs_sel, l_children(i).child_number));
+      DBMS_LOB.APPEND(p_buffer, '}');
+    END LOOP;
+    DBMS_LOB.APPEND(p_buffer, ']}');
+  END;
+
 BEGIN
   ----------------------------------------------------------------------------
   -- Parse arguments
@@ -1728,6 +2388,7 @@ BEGIN
   ELSE
     g_mode := 'SQL_ID';
     g_sql_id := '&arg1';
+    g_bind_values := NVL(UPPER(TRIM('&arg4')), 'ALL') <> 'NOBINDS';
     BEGIN
       g_plan_hash := TO_NUMBER('&arg2');
     EXCEPTION WHEN OTHERS THEN g_plan_hash := NULL; END;
@@ -1774,7 +2435,7 @@ BEGIN
   DBMS_LOB.APPEND(l_buffer,
     '{'
     || '"format":"ora-plan-metadata"'
-    || ',"version":3'
+    || ',"version":4'
     || ',"captured_at":' || js_iso_ts(CAST(SYSTIMESTAMP AS TIMESTAMP))
     || ',"source":{'
     || '"db_name":' || js_string(g_db_name)
@@ -1838,6 +2499,10 @@ BEGIN
       write_optimizer_env(l_buffer);
       DBMS_LOB.APPEND(l_buffer, ',');
       write_sql_management(l_buffer);
+      DBMS_LOB.APPEND(l_buffer, ',');
+      write_sql_history(l_buffer);
+      DBMS_LOB.APPEND(l_buffer, ',');
+      write_cursors(l_buffer);
     END IF;
     DBMS_LOB.APPEND(l_buffer, '}');
   END IF;
@@ -1969,8 +2634,10 @@ SET VERIFY ON
 UNDEFINE arg1
 UNDEFINE arg2
 UNDEFINE arg3
+UNDEFINE arg4
 UNDEFINE spool_target
 UNDEFINE 1
 UNDEFINE 2
 UNDEFINE 3
+UNDEFINE 4
 -- @@GEN:CLEANUP:END@@

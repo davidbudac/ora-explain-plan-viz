@@ -72,3 +72,57 @@ describe('share link for a SQL Monitor XML report over the size limit', () => {
     expect(result.ok ? '' : result.error).toMatch(/Save annotated plan/);
   });
 });
+
+describe('share link with a bundle that holds bind values', () => {
+  const bundle = {
+    format: 'ora-plan-metadata',
+    version: 4,
+    objects: {},
+    cursors: {
+      version_count: 1,
+      truncated: false,
+      bind_values_included: true,
+      children: [{
+        child_number: 0,
+        peeked_binds: [{ name: ':B1', position: 1, datatype: 'VARCHAR2', value: 'secret-customer' }],
+        captured_binds: [{ name: ':B1', position: 1, datatype: 'VARCHAR2(32)', captured: true, captured_at: null, value: 'secret-customer' }],
+      }],
+    },
+  };
+  const capture = () => {
+    const seen: SharePayload[] = [];
+    const build = async (payload: SharePayload): Promise<ShareResult> => {
+      seen.push(payload);
+      return { ok: true, url: 'https://x/#gz=a' };
+    };
+    return { build, seen };
+  };
+
+  it('leaves the bind values out by default and says so', async () => {
+    const { build, seen } = capture();
+    const result = await buildShareLink([{ rawInput: 'plan', metadataBundle: bundle }], { build });
+    expect(result).toMatchObject({ ok: true, warnings: ['Bind values were left out of the share link.'] });
+    const sent = JSON.stringify(seen);
+    expect(sent).not.toContain('secret-customer');
+    expect(sent).toContain('"bind_values_included":false');
+    expect(sent).toContain(':B1');
+    // The caller's bundle is not modified.
+    expect(bundle.cursors.children[0].peeked_binds[0].value).toBe('secret-customer');
+  });
+
+  it('keeps them when asked to', async () => {
+    const { build, seen } = capture();
+    const result = await buildShareLink([{ rawInput: 'plan', metadataBundle: bundle }], { build, includeBindValues: true });
+    expect(result).toMatchObject({ ok: true, warnings: [] });
+    expect(seen[0].plans[0].metadataBundle).toBe(bundle);
+  });
+
+  it('adds no warning for a bundle without bind values', async () => {
+    const { build } = capture();
+    const result = await buildShareLink(
+      [{ rawInput: 'plan', metadataBundle: { format: 'ora-plan-metadata', version: 3, objects: {} } }],
+      { build },
+    );
+    expect(result).toMatchObject({ ok: true, warnings: [] });
+  });
+});

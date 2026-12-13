@@ -8,4 +8,5 @@ export * from './parser/index.ts';
 export { buildPlanFromRows } from './parser/jsonPlanParser.ts';
 export * from './advisor/index.ts';
 export * from './metadata/bundle.ts';
+export * from './metadata/sqlDossier.ts';
 export * from './hints.ts';
