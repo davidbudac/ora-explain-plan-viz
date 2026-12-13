@@ -13,6 +13,7 @@ import { ReplayLanes } from './ReplayLanes';
 import { TierBadge } from './ReplayControls';
 import { ReplayStory } from './ReplayStory';
 import { ReplayTree } from './ReplayTree';
+import { ownsKeys, ownsSpace } from './replayUi';
 import { useReplayClock } from './useReplayClock';
 
 type ReplayLayout = 'tree' | 'lanes' | 'story';
@@ -41,17 +42,6 @@ function saveLayout(layout: ReplayLayout) {
     // localStorage may be unavailable (private browsing); the choice just isn't remembered.
   }
 }
-
-/** Keys typed into a field, or pressed inside a dialog or menu, belong there. */
-function ownsKeys(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return true;
-  return target.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null;
-}
-
-/** Space on a focused button or link activates it rather than playing. */
-const ownsSpace = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.tagName === 'BUTTON' || target.tagName === 'A');
 
 export function ReplayView() {
   const { parsedPlan } = usePlan();

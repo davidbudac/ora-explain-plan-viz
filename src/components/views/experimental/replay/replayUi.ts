@@ -66,6 +66,17 @@ export function misestimateVisible(tr: ReplayTrack, rows: number, done: boolean)
   return rows > est * 10 || (done && tr.rowsTotal * 10 < est);
 }
 
+/** Keys typed into a field, or pressed inside a dialog or menu, belong there. */
+export function ownsKeys(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return true;
+  return target.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null;
+}
+
+/** Space on a focused button or link activates it rather than playing. */
+export const ownsSpace = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.tagName === 'BUTTON' || target.tagName === 'A');
+
 // ---------------------------------------------------------------------------
 // Tree geometry (top-down, root on top, rows flow upward)
 // ---------------------------------------------------------------------------

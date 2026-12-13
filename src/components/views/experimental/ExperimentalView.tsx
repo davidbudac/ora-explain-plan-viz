@@ -7,6 +7,7 @@ import { WaterfallView } from './WaterfallView';
 import { MorphView } from './MorphView';
 import { WaitsView } from './WaitsView';
 import { ReplayView } from './replay/ReplayView';
+import { CinemaView } from './cinema/CinemaView';
 import { FOCUS_RING } from '../../ui';
 
 const SUB_VIEWS: { id: ExperimentalSubView; label: string; description: string }[] = [
@@ -40,6 +41,11 @@ const SUB_VIEWS: { id: ExperimentalSubView; label: string; description: string }
     id: 'replay',
     label: 'Replay',
     description: 'Animated replay of the execution: what each operation was doing, step by step',
+  },
+  {
+    id: 'cinema',
+    label: 'Cinema',
+    description: 'The execution as a short film: rows flow up the plan while a camera follows the story, operation by operation',
   },
 ];
 
@@ -79,6 +85,7 @@ function renderSubView(view: ExperimentalSubView) {
     case 'morph': return <MorphView />;
     case 'waits': return <WaitsView />;
     case 'replay': return <ReplayView />;
+    case 'cinema': return <CinemaView />;
   }
 }
 

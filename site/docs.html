@@ -533,6 +533,7 @@ SPOOL OFF</code></pre>
         <li><strong>Morph.</strong> An animated icicle that morphs from the optimizer's estimated shape to the actual one.</li>
         <li><strong>Waits.</strong> Per-line wait-class composition from ASH samples.</li>
         <li><strong>Replay.</strong> An animated replay of how the plan ran, described below.</li>
+        <li><strong>Cinema.</strong> The same replay as a short film with a camera and a narration, described below.</li>
       </ul>
 
       <h4>Replay</h4>
@@ -569,6 +570,38 @@ SPOOL OFF</code></pre>
         to jump, or use the arrow keys, <kbd>Home</kbd> and <kbd>End</kbd> on it. <em>Smart pacing</em> (on by default) holds each chapter on
         screen for a few seconds and skips idle stretches. Click an operation to select it.
         Parallel plans are replayed as if one process ran them.
+      </p>
+
+      <h4>Cinema</h4>
+      <p>
+        The replay as a short film, on a dark stage whatever the app theme. The plan tree is the set: rows flow from the leaves up to
+        the client as light, and a camera moves from beat to beat while the column on the left says what is happening. The film stops
+        at every Replay chapter and, in between, at each operation as it first runs, with a sentence or two on how that row source
+        works (a full scan reads every block below the high-water mark, a hash join builds before it probes, and so on). Plans with
+        more than a dozen operations keep those stops for the joins and the operations that did most of the work.
+      </p>
+      <p>What the picture means:</p>
+      <ul>
+        <li><strong>Each edge is a river.</strong> Its width is the number of rows that have passed so far, on a logarithmic scale; the number beside it is the count.</li>
+        <li><strong>The two thin banks are the optimizer's estimate</strong> (E-Rows over all starts, the figure that is comparable with A-Rows). A flow that fills its bed was estimated well. A flow that bursts its banks, drawn in red once it passes three times the estimate, is an under-estimate; a trickle in a wide bed is an over-estimate. Plans without runtime statistics have no banks.</li>
+        <li><strong>The amber bar and glow</strong> are the share of the whole execution's work the operation has used so far, so the expensive operations light up as the film runs.</li>
+        <li><strong>The small picture in each card</strong> is the mechanism: blocks being read, a B-tree probe, hash buckets filling and being probed, a sort settling into order, a loop turning. A work area that spills turns red and shows what went to TEMP.</li>
+        <li><strong>Dots travelling down beside a river</strong> are a loop starting its inner side again for the next row.</li>
+      </ul>
+      <p>
+        The card under the narration has the live numbers for the operation the beat is about: rows against the estimate, starts
+        against what the optimizer planned, its share of the work, TEMP, the access and filter predicates, and the run's totals for
+        buffer gets, disk reads, own time and memory. The film ends on a summary: what was returned and how long it took, where the
+        work went, where the estimates went wrong (the operation where an error starts, not every operation that inherits it), what
+        spilled and the busiest loop. Click a line there to move the camera to that operation and select it.
+      </p>
+      <p>
+        <kbd>Space</kbd> plays and pauses, <kbd>[</kbd> and <kbd>]</kbd> step between beats, <kbd>F</kbd> goes full screen. The
+        scrubber runs in film time, so beats are evenly spread even when several happen at the same instant of the execution; the
+        read-out beside it is still execution time (seconds, or share of the work). Drag to pan and scroll to zoom; <em>Follow the
+        action</em> hands the camera back. Click an operation to select it. The badge in the corner says how much of the timing is
+        real, as in Replay, and with <em>reduce motion</em> set in the operating system the camera cuts instead of moving and the
+        flow stands still.
       </p>
     </section>
 

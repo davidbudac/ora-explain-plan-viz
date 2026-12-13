@@ -21,7 +21,12 @@ interface Pacing {
   w: number[];
 }
 
-function buildPacing(script: ReplayScript, smart: boolean): Pacing {
+/** What the clock needs of a script: any list of chapter-like stops will do (the Cinema view passes its beats). */
+export type ReplayClockScript = Pick<ReplayScript, 'duration' | 'order'> & {
+  chapters: readonly { t: number; kind: string }[];
+};
+
+function buildPacing(script: ReplayClockScript, smart: boolean): Pacing {
   const d = script.duration;
   if (!smart) return { s: [0, d], w: [0, BASE_WALL_SECS] };
   const clampT = (v: number) => Math.min(d, Math.max(0, v));
@@ -65,6 +70,10 @@ export interface ReplayClock {
   speedRef: React.RefObject<number>;
   /** Index of the latest chapter at or before the playhead (-1 before the first). */
   chapterIndex: number;
+  /** Where script time t falls in the film (0..1 of the wall time under the current pacing). */
+  filmPosition: (t: number) => number;
+  /** Script time at a film position (0..1). */
+  filmTime: (position: number) => number;
   play: () => void;
   pause: () => void;
   toggle: () => void;
@@ -76,7 +85,7 @@ export interface ReplayClock {
   prevChapter: () => void;
 }
 
-export function useReplayClock(script: ReplayScript): ReplayClock {
+export function useReplayClock(script: ReplayClockScript): ReplayClock {
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeedState] = useState(1);
@@ -158,6 +167,12 @@ export function useReplayClock(script: ReplayScript): ReplayClock {
     seek(before.length ? before[before.length - 1].t : 0);
   }, [chapters, seek]);
 
+  const filmPosition = useCallback((time: number) => interp(pacing.s, pacing.w, time) / pacing.w[pacing.w.length - 1], [pacing]);
+  const filmTime = useCallback(
+    (position: number) => interp(pacing.w, pacing.s, Math.min(1, Math.max(0, position)) * pacing.w[pacing.w.length - 1]),
+    [pacing],
+  );
+
   const slowMo = useMemo(() => {
     if (!smart) return false;
     const { s, w } = pacing;
@@ -180,6 +195,8 @@ export function useReplayClock(script: ReplayScript): ReplayClock {
     playingRef,
     speedRef,
     chapterIndex,
+    filmPosition,
+    filmTime,
     play,
     pause,
     toggle,
