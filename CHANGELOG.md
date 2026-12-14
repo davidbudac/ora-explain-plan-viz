@@ -2,6 +2,19 @@
 
 Notable changes per release. Each [GitHub release](https://github.com/davidbudac/ora-explain-plan-viz/releases) also attaches the whole app as one self-contained `oraplanviz-vX.Y.Z.html`.
 
+## 1.6.0 — 2026-12-14
+
+- **Diagnostics tab**: SQL_ID bundle v4 adds AWR history and child cursors, from every RAC instance via GV$; DB Connect plans get it from connector 0.2.1 ([#148](https://github.com/davidbudac/ora-explain-plan-viz/pull/148), [#149](https://github.com/davidbudac/ora-explain-plan-viz/pull/149), [#150](https://github.com/davidbudac/ora-explain-plan-viz/pull/150), [#151](https://github.com/davidbudac/ora-explain-plan-viz/pull/151)).
+- **Cinema view** (Experimental): the execution as a short film. `?view=<sub-view>` deep-links Experimental sub-views; Cinema opens first.
+- Flame graph removed from Experimental ([#152](https://github.com/davidbudac/ora-explain-plan-viz/pull/152)).
+- Single-file build loads nothing from the network (system fonts, no Google Fonts); share links made from a page off the web point at the public app.
+- SQL Monitor fidelity: statement duration kept apart from summed elapsed time, SQL Text and temp estimates read from text and XML reports, last-run spill no longer taken from MAX_TEMPSEG_SIZE; Replay follows ASH activity ([#137](https://github.com/davidbudac/ora-explain-plan-viz/pull/137), [#138](https://github.com/davidbudac/ora-explain-plan-viz/pull/138), [#140](https://github.com/davidbudac/ora-explain-plan-viz/pull/140)).
+- Parser fixes: ADVANCED sections across SQL*Plus page headings, V$SQL_PLAN JSON/CSV ordered by POSITION, estimate-only imports leave elapsed time undefined ([#140](https://github.com/davidbudac/ora-explain-plan-viz/pull/140), [#142](https://github.com/davidbudac/ora-explain-plan-viz/pull/142)).
+- Compare keeps self-join sides and temp estimate vs. spill apart; Starts/rows/bytes deltas neutral ([#141](https://github.com/davidbudac/ora-explain-plan-viz/pull/141)).
+- xbi.sql imports use the shared estimate-total rules and cumulative I/O ([#139](https://github.com/davidbudac/ora-explain-plan-viz/pull/139)).
+- Sharing keeps the saved workspace, ASH samples and outline; metadata bundles pair by plan hash and resolve objects by owner; baseline script scoped to its statement ([#136](https://github.com/davidbudac/ora-explain-plan-viz/pull/136), [#140](https://github.com/davidbudac/ora-explain-plan-viz/pull/140), [#142](https://github.com/davidbudac/ora-explain-plan-viz/pull/142)).
+- Dependencies: minor/patch group, nginx 1.29 ([#134](https://github.com/davidbudac/ora-explain-plan-viz/pull/134), [#131](https://github.com/davidbudac/ora-explain-plan-viz/pull/131)).
+
 ## 1.5.0 — 2026-11-26
 
 - **Plan Replay** animates execution in the tree using row-source timing when available ([#133](https://github.com/davidbudac/ora-explain-plan-viz/pull/133)).
