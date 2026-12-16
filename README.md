@@ -141,7 +141,7 @@ git clone https://github.com/davidbudac/ora-explain-plan-viz.git
 cd ora-explain-plan-viz && npm install && npm run dev      # http://localhost:5173
 ```
 
-`docker compose up --build` serves it on port 8080 (`PORT` changes it, `APP_BASE_PATH=/sub/path/` serves it under a sub-path). `npm run build:single` writes the single-file build to `dist-single/index.html`.
+`docker compose up --build` serves this checkout on port 8080 (`PORT` changes it, `APP_BASE_PATH=/sub/path/` serves it under a sub-path, `APP_SOURCE=https://github.com/davidbudac/ora-explain-plan-viz.git#v1.6.0` builds a release without cloning). `npm run build:single` writes the single-file build to `dist-single/index.html`.
 
 Parsers, plan types, analysis helpers and the advisor live in [`packages/ora-plan-core`](packages/ora-plan-core/README.md) (unpublished, no React or DOM), so tools such as [modern-tkprof](https://github.com/davidbudac/modern-tkprof) can reuse them.
 

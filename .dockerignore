@@ -6,3 +6,15 @@ dist-ssr
 .context
 .intent
 npm-debug.log*
+dist-single
+coverage
+.env*
+.claude
+*.mp4
+*.gif
+site
+docs
+plans
+prototypes
+livetests
+evals
