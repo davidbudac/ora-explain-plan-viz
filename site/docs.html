@@ -270,7 +270,7 @@
       </p>
 
       <h3>Option A — Docker (recommended for self-hosting)</h3>
-      <p>The repository ships a multi-stage <code>Dockerfile</code> (Node 22 build → nginx 1.30 runtime) and an <code>nginx.conf</code> template with the SPA fallback, gzip and cache headers already configured. The image has a built-in health check. It builds whatever source is in the checkout, so check out a release tag (for example <code>git checkout v1.6.0</code>) to run that release instead of the latest <code>main</code>.</p>
+      <p>The repository ships a multi-stage <code>Dockerfile</code> (Node 22 build → nginx 1.30 runtime) and an <code>nginx.conf</code> template with the SPA fallback, gzip and cache headers already configured. The image has a built-in health check. It builds whatever source is in the checkout, so check out a release tag (for example <code>git checkout v1.6.1</code>) to run that release instead of the latest <code>main</code>.</p>
 <pre><code>git clone https://github.com/davidbudac/ora-explain-plan-viz.git
 cd ora-explain-plan-viz
 
@@ -317,7 +317,7 @@ docker compose --profile agent down</code></pre>
           <tr><td><code>PORT</code></td><td><code>8080</code></td><td>Host port of <code>app</code>.</td></tr>
           <tr><td><code>AGENT_PORT</code></td><td><code>8081</code></td><td>Host port of <code>app-with-agent</code>.</td></tr>
           <tr><td><code>APP_BASE_PATH</code></td><td><code>/</code></td><td>Sub-path for both services, e.g. <code>/planviz/</code>.</td></tr>
-          <tr><td><code>APP_SOURCE</code></td><td><code>.</code></td><td>What to build. Defaults to this checkout. Set a Git URL with a tag to build a release without cloning, e.g. <code>https://github.com/davidbudac/ora-explain-plan-viz.git#v1.6.0</code>. That release's own <code>Dockerfile</code> and <code>nginx.conf</code> are used; in releases up to v1.6.0 they do not support <code>APP_BASE_PATH</code> in the container.</td></tr>
+          <tr><td><code>APP_SOURCE</code></td><td><code>.</code></td><td>What to build. Defaults to this checkout. Set a Git URL with a tag to build a release without cloning, e.g. <code>https://github.com/davidbudac/ora-explain-plan-viz.git#v1.6.1</code>. That release's own <code>Dockerfile</code> and <code>nginx.conf</code> are used; in releases up to v1.6.0 they do not support <code>APP_BASE_PATH</code> in the container.</td></tr>
         </tbody>
       </table></div>
 <pre><code>PORT=9000 APP_BASE_PATH=/planviz/ docker compose up --build -d   # → http://localhost:9000/planviz/</code></pre>
