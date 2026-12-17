@@ -10,7 +10,7 @@
 #   APP_BASE_PATH=/    serve under a sub-path, e.g. /planviz/ (/ then redirects there)
 #   APP_SOURCE=.       what to build: this checkout by default, or a tagged
 #                      release without cloning, e.g.
-#                      APP_SOURCE=https://github.com/davidbudac/ora-explain-plan-viz.git#v1.6.0
+#                      APP_SOURCE=https://github.com/davidbudac/ora-explain-plan-viz.git#v1.6.1
 #                      (that release's own Dockerfile and nginx.conf are used)
 #
 # The optional oraplanviz-agent companion (https://github.com/davidbudac/oraplanviz-db-connector)
