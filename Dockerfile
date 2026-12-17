@@ -27,7 +27,7 @@ RUN npm run build \
  && if [ "$base" != "/" ]; then sed -i 's/# __ROOT_REDIRECT__ //' /out/default.conf; fi \
  && echo "Built $(node -p "require('./package.json').version") for base path $base"
 
-FROM nginx:1.30-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 
 COPY --from=builder /out/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /out/html /usr/share/nginx/html
