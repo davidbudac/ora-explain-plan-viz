@@ -270,7 +270,7 @@
       </p>
 
       <h3>Option A — Docker (recommended for self-hosting)</h3>
-      <p>The repository ships a multi-stage <code>Dockerfile</code> (Node 22 build → nginx 1.27 runtime) and an <code>nginx.conf</code> with the SPA fallback already configured.</p>
+      <p>The repository ships a multi-stage <code>Dockerfile</code> (Node 22 build → nginx 1.30 runtime) and an <code>nginx.conf</code> template with the SPA fallback, gzip and cache headers already configured. The image has a built-in health check. It builds whatever source is in the checkout, so check out a release tag (for example <code>git checkout v1.6.0</code>) to run that release instead of the latest <code>main</code>.</p>
 <pre><code>git clone https://github.com/davidbudac/ora-explain-plan-viz.git
 cd ora-explain-plan-viz
 
@@ -283,7 +283,7 @@ docker run --rm -p 8080:80 ora-explain-plan-viz
       <div class="table-wrap"><table>
         <thead><tr><th>Argument</th><th>Default</th><th>Purpose</th></tr></thead>
         <tbody>
-          <tr><td><code>APP_BASE_PATH</code></td><td><code>/</code></td><td>Serve the app under a sub-path, e.g. <code>/planviz/</code>. Leading/trailing slashes are normalized.</td></tr>
+          <tr><td><code>APP_BASE_PATH</code></td><td><code>/</code></td><td>Serve the app under a sub-path, e.g. <code>/planviz/</code>. Leading/trailing slashes are normalized. The container then serves the app at that path and redirects <code>/</code> to it.</td></tr>
           <tr><td><code>VITE_ENABLE_DB_AGENT</code></td><td>unset</td><td>Set to <code>1</code> to compile in the "Connect to database" panel for the <a href="#db-connector">local database connector</a>.</td></tr>
         </tbody>
       </table></div>
@@ -310,7 +310,17 @@ docker compose --profile agent up --build
 # stop and remove (pass the profile too if you started it, otherwise app-with-agent is left running)
 docker compose down
 docker compose --profile agent down</code></pre>
-      <p>Both containers restart automatically (<code>restart: unless-stopped</code>). Edit the <code>ports</code> mapping in the compose file to change the host port.</p>
+      <p>Both containers restart automatically (<code>restart: unless-stopped</code>). Settings are read from the environment or from a <code>.env</code> file next to the compose file:</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Variable</th><th>Default</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>PORT</code></td><td><code>8080</code></td><td>Host port of <code>app</code>.</td></tr>
+          <tr><td><code>AGENT_PORT</code></td><td><code>8081</code></td><td>Host port of <code>app-with-agent</code>.</td></tr>
+          <tr><td><code>APP_BASE_PATH</code></td><td><code>/</code></td><td>Sub-path for both services, e.g. <code>/planviz/</code>.</td></tr>
+          <tr><td><code>APP_SOURCE</code></td><td><code>.</code></td><td>What to build. Defaults to this checkout. Set a Git URL with a tag to build a release without cloning, e.g. <code>https://github.com/davidbudac/ora-explain-plan-viz.git#v1.6.0</code>. That release's own <code>Dockerfile</code> and <code>nginx.conf</code> are used; in releases up to v1.6.0 they do not support <code>APP_BASE_PATH</code> in the container.</td></tr>
+        </tbody>
+      </table></div>
+<pre><code>PORT=9000 APP_BASE_PATH=/planviz/ docker compose up --build -d   # → http://localhost:9000/planviz/</code></pre>
       <div class="note"><span class="lbl">Note</span><p>The database connector itself is <strong>not</strong> composed as a shared service on purpose. It holds database credentials and binds to <code>127.0.0.1</code>, so it is designed to run on each user's own machine. The <code>agent</code> profile only builds a UI that knows how to talk to it.</p></div>
 
       <h3>Option C — From source (development)</h3>
@@ -336,10 +346,11 @@ npm run dev          # Vite dev server with hot reload → http://localhost:5173
       <h3>Option D — Static hosting (any web server, S3, GitHub Pages…)</h3>
       <p>Run <code>npm run build</code> (with <code>APP_BASE_PATH</code> set if you serve from a sub-path) and publish the contents of <code>dist/</code>. Two things to get right:</p>
       <ol>
-        <li><strong>SPA fallback.</strong> Unknown paths must serve <code>index.html</code>. The bundled nginx config does this with <code>try_files $uri $uri/ /index.html;</code>. Shared-plan links carry the plan in the query string, so they resolve to the root page anyway, but the fallback keeps deep links robust.</li>
+        <li><strong>SPA fallback.</strong> Unknown paths must serve <code>index.html</code>. In nginx that is <code>try_files $uri $uri/ /index.html;</code>. Shared-plan links carry the plan in the query string, so they resolve to the root page anyway, but the fallback keeps deep links robust.</li>
         <li><strong>Cache headers.</strong> Files under <code>dist/assets/</code> are content-hashed and safe to cache forever; <code>index.html</code> should not be cached aggressively.</li>
       </ol>
-<pre><code># the nginx.conf shipped in the repo
+<pre><code># minimal nginx config for dist/ served at the site root
+# (the repo's nginx.conf is a fuller template the Dockerfile fills in)
 server {
   listen 80;
   server_name _;
@@ -349,8 +360,11 @@ server {
 
   location /assets/ {
     try_files $uri =404;
-    expires 1y;
-    add_header Cache-Control "public, immutable";
+    add_header Cache-Control "public, max-age=31536000, immutable";
+  }
+
+  location = /index.html {
+    add_header Cache-Control "no-cache";
   }
 
   location / {

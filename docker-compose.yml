@@ -1,7 +1,17 @@
 # Self-hosted deployment of the Oracle Execution Plan Visualizer.
 #
-#   docker compose up --build            # visualizer, http://localhost:8080 (PORT=… / APP_BASE_PATH=… to change)
-#   docker compose --profile agent up    # also builds an agent-enabled UI on :8081
+#   docker compose up --build -d                    # visualizer on http://localhost:8080
+#   docker compose --profile agent up --build -d    # also an agent-enabled UI on :8081
+#   docker compose --profile agent down
+#
+# Settings (environment or a .env file next to this one):
+#   PORT=8080          host port of the visualizer
+#   AGENT_PORT=8081    host port of the agent-enabled build
+#   APP_BASE_PATH=/    serve under a sub-path, e.g. /planviz/ (/ then redirects there)
+#   APP_SOURCE=.       what to build: this checkout by default, or a tagged
+#                      release without cloning, e.g.
+#                      APP_SOURCE=https://github.com/davidbudac/ora-explain-plan-viz.git#v1.6.0
+#                      (that release's own Dockerfile and nginx.conf are used)
 #
 # The optional oraplanviz-agent companion (https://github.com/davidbudac/oraplanviz-db-connector)
 # is designed to run on each user's own machine (it holds DB credentials and
@@ -11,9 +21,10 @@
 services:
   app:
     build:
-      context: .
+      context: ${APP_SOURCE:-.}
       args:
         APP_BASE_PATH: ${APP_BASE_PATH:-/}
+    image: ora-explain-plan-viz:latest
     ports:
       - "${PORT:-8080}:80"
     restart: unless-stopped
@@ -21,9 +32,11 @@ services:
   app-with-agent:
     profiles: ["agent"]
     build:
-      context: .
+      context: ${APP_SOURCE:-.}
       args:
+        APP_BASE_PATH: ${APP_BASE_PATH:-/}
         VITE_ENABLE_DB_AGENT: "1"
+    image: ora-explain-plan-viz:agent
     ports:
-      - "8081:80"
+      - "${AGENT_PORT:-8081}:80"
     restart: unless-stopped
