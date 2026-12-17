@@ -2,6 +2,11 @@
 
 Notable changes per release. Each [GitHub release](https://github.com/davidbudac/ora-explain-plan-viz/releases) also attaches the whole app as one self-contained `oraplanviz-vX.Y.Z.html`.
 
+## 1.6.1 — 2026-12-17
+
+- Docker: `APP_BASE_PATH` now works in the container (the app is served at the sub-path and `/` redirects there). The compose file gains `AGENT_PORT` and `APP_SOURCE`; the image gains a health check, gzip and cache headers, and runs nginx 1.30 ([#154](https://github.com/davidbudac/ora-explain-plan-viz/pull/154)).
+- Dependencies: DOMPurify 3.5.1 (security fixes; the app does not use the affected `SAFE_FOR_TEMPLATES` option), marked 18.4.1, TanStack Virtual 3.14.33, and cross-spawn 7.1.2 for development tooling ([#144](https://github.com/davidbudac/ora-explain-plan-viz/pull/144), [#147](https://github.com/davidbudac/ora-explain-plan-viz/pull/147)).
+
 ## 1.6.0 — 2026-12-14
 
 - **Diagnostics tab**: SQL_ID bundle v4 adds AWR history and child cursors, from every RAC instance via GV$; DB Connect plans get it from connector 0.2.1 ([#148](https://github.com/davidbudac/ora-explain-plan-viz/pull/148), [#149](https://github.com/davidbudac/ora-explain-plan-viz/pull/149), [#150](https://github.com/davidbudac/ora-explain-plan-viz/pull/150), [#151](https://github.com/davidbudac/ora-explain-plan-viz/pull/151)).
