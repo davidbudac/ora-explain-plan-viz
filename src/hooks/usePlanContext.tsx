@@ -317,6 +317,8 @@ function parseViewModeFromUrlParam(rawValue: string): ViewMode | null {
       return 'monitor';
     case 'diagnostics':
       return 'diagnostics';
+    case 'metadata':
+      return 'metadata';
     case 'experimental':
     case 'lab':
       return 'experimental';
@@ -1042,6 +1044,9 @@ interface PlanContextValue {
    * runtime stats first. Resolves false when there was nothing to tour.
    */
   startWalkthrough: () => Promise<boolean>;
+  /** The "What it can do" dialog (Help menu, palette, start screen). */
+  featureGuideOpen: boolean;
+  setFeatureGuideOpen: (open: boolean) => void;
   setInputPanelCollapsed: (collapsed: boolean) => void;
   setFilterPanelCollapsed: (collapsed: boolean) => void;
   setDetailPanelCollapsed: (collapsed: boolean) => void;
@@ -1166,6 +1171,9 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   const [handoffDialogOpen, setHandoffDialogOpen] = useState(false);
   const [connectPanelOpen, setConnectPanelOpen] = useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [featureGuideOpen, setFeatureGuideOpen] = useState(false);
+  // `?tour=1`: start the tour once whatever the page loads with has settled.
+  const [tourRequested, setTourRequested] = useState(false);
   const [prevMetadataBundle, setPrevMetadataBundle] = useState<MetadataBundle | null>(null);
   const [shareNotice, setShareNotice] = useState<ShareNotice | null>(null);
 
@@ -2009,6 +2017,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       if (!deepLink) return;
       if (deepLink.q !== null) dispatch({ type: 'SET_FILTERS', payload: { searchText: deepLink.q } });
       if (deepLink.node !== null && planIsLoading) pendingNodeRef.current = deepLink.node;
+      if (deepLink.tour) setTourRequested(true);
     };
 
     // A link that yields no usable plan must not cost the user their
@@ -2316,6 +2325,13 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     setWalkthroughOpen(true);
     return true;
   }, [anyPlanLoaded, loadExample]);
+  useEffect(() => {
+    if (!tourRequested) return;
+    // One-shot: consume the request, then open the tour with this render's plans.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTourRequested(false);
+    void startWalkthrough();
+  }, [tourRequested, startWalkthrough]);
 
   const openRecentPlan = useCallback(async (entry: RecentPlan): Promise<boolean> => {
     const outcome = await guardedImport(entry.text, `Opening "${entry.label}"`, {
@@ -2867,6 +2883,8 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     walkthroughOpen,
     setWalkthroughOpen,
     startWalkthrough,
+    featureGuideOpen,
+    setFeatureGuideOpen,
     setInputPanelCollapsed,
     setFilterPanelCollapsed,
     setDetailPanelCollapsed,
@@ -3022,6 +3040,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     setConnectPanelOpen,
     walkthroughOpen,
     startWalkthrough,
+    featureGuideOpen,
     setInputPanelCollapsed,
     setFilterPanelCollapsed,
     setDetailPanelCollapsed,

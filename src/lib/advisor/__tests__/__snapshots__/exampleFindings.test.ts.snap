@@ -7,6 +7,7 @@ exports[`advisor findings on the bundled examples > matches the per-example find
   ],
   "Complex Plan": [],
   "Exadata Cell Offload (K. Osborne)": [],
+  "Hint On and Off (two plans)": [],
   "Hinted Query (Hint Report)": [
     "critical:cardinality-mismatch@5",
     "warning:hint-syntax-error@1",

@@ -1,36 +1,100 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  WALKTHROUGH_STEPS,
+  TOUR_SAMPLE_NAME,
   computeCardPosition,
+  describeTourNode,
   pickTourNodeId,
   pickWalkthroughSample,
+  resolveWalkthroughSteps,
   spotlightRect,
+  type WalkthroughContext,
 } from '../walkthrough';
+import { runAdvisor } from '../advisor';
 import { computeSelfTimes } from '../analysis';
+import { parsePlan } from '../parser';
 import type { AdvisorReport, Finding } from '../advisor/types';
 import { buildPlan } from './fixtures/buildPlan';
 
 const VIEWPORT = { width: 1200, height: 800 };
 const CARD = { width: 340, height: 200 };
 
-describe('WALKTHROUGH_STEPS', () => {
+const example = (stem: string) => readFileSync(join(__dirname, '../../examples', `${stem}.txt`), 'utf-8');
+
+const context = (overrides: Partial<WalkthroughContext> = {}): WalkthroughContext => ({
+  plan: null,
+  report: null,
+  hasMetadata: true,
+  isTourSample: true,
+  ...overrides,
+});
+
+describe('resolveWalkthroughSteps', () => {
+  const steps = resolveWalkthroughSteps(context());
+
   it('has unique ids and non-empty copy', () => {
-    const ids = WALKTHROUGH_STEPS.map((s) => s.id);
+    const ids = steps.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const step of WALKTHROUGH_STEPS) {
+    for (const step of steps) {
       expect(step.title.trim().length).toBeGreaterThan(0);
       expect(step.body.trim().length).toBeGreaterThan(0);
     }
   });
 
   it('opens and closes with an untargeted (centred) card', () => {
-    expect(WALKTHROUGH_STEPS.length).toBeGreaterThanOrEqual(9);
-    expect(WALKTHROUGH_STEPS[0].target).toBeUndefined();
-    expect(WALKTHROUGH_STEPS[WALKTHROUGH_STEPS.length - 1].target).toBeUndefined();
+    expect(steps.length).toBeGreaterThanOrEqual(9);
+    expect(steps[0].target).toBeUndefined();
+    expect(steps[steps.length - 1].target).toBeUndefined();
   });
 
   it('selects the hot node on exactly one step', () => {
-    expect(WALKTHROUGH_STEPS.filter((s) => s.action === 'selectHotNode')).toHaveLength(1);
+    expect(steps.filter((s) => s.action === 'selectHotNode')).toHaveLength(1);
+  });
+
+  it('shows the metadata step only when a bundle is attached', () => {
+    const ids = (hasMetadata: boolean) => resolveWalkthroughSteps(context({ hasMetadata })).map((s) => s.id);
+    expect(ids(true)).toContain('metadata');
+    expect(ids(false)).not.toContain('metadata');
+  });
+
+  it("quotes the sample's own numbers on the details step", () => {
+    const plan = parsePlan(example(`22-sql_monitor-${TOUR_SAMPLE_NAME}`));
+    const details = resolveWalkthroughSteps(context({ plan, report: runAdvisor(plan, null) })).find((s) => s.id === 'details');
+    expect(details?.body).toContain('TABLE ACCESS FULL on ORDERS');
+    expect(details?.body).toContain('expected 32 rows and got 20,000');
+  });
+
+  it("does not talk about the sample on the user's own plan", () => {
+    const own = resolveWalkthroughSteps(context({ isTourSample: false }));
+    const text = own.map((s) => s.body).join(' ');
+    expect(own[0].body).toContain('the plan you have open');
+    expect(text).not.toMatch(/ship country|32 rows|join of two tables/);
+  });
+
+  it('says so when the timing is simulated', () => {
+    const plan = parsePlan(example('01-dbms_xplan-Simple Plan'));
+    const cinema = resolveWalkthroughSteps(context({ plan, isTourSample: false })).find((s) => s.id === 'cinema');
+    expect(cinema?.body).toContain('simulated');
+  });
+});
+
+describe('describeTourNode', () => {
+  const plan = buildPlan({
+    id: 0, op: 'SELECT STATEMENT', actualRows: 1, kids: [
+      { id: 1, op: 'TABLE ACCESS FULL', rows: 10, actualRows: 11, starts: 1 },
+    ],
+  });
+  const node = plan.allNodes.find((n) => n.id === 1)!;
+
+  it('names the hottest operation when its estimate was fine', () => {
+    expect(describeTourNode(node, true)).toMatch(/did more of the work/);
+  });
+
+  it('stays generic otherwise, and without a node', () => {
+    expect(describeTourNode(node, false)).toMatch(/good place to start/);
+    expect(describeTourNode(null, false)).toMatch(/Click any operation/);
   });
 });
 

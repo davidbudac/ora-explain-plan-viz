@@ -16,8 +16,8 @@ const LEGACY_MAX_URL_LENGTH = 8000;
 /** Metadata bundles ride along only while the share URL stays under this length. */
 export const SHARE_BUNDLE_MAX_URL_LENGTH = 32_000;
 
-/** Query params used by marketing/deep links (`?example=22&view=sankey&node=4&q=hash`). */
-const DEEP_LINK_PARAMS = ['example', 'view', 'node', 'q'];
+/** Query params used by marketing/deep links (`?example=22&view=sankey&node=4&q=hash`, `?tour=1`). */
+const DEEP_LINK_PARAMS = ['example', 'view', 'node', 'q', 'tour'];
 
 export interface DeepLinkParams {
   example: string | null;
@@ -26,9 +26,11 @@ export interface DeepLinkParams {
   node: number | null;
   /** Text for the filter panel's search box. */
   q: string | null;
+  /** Start the guided tour once a plan is open (`?tour=1`). */
+  tour: boolean;
 }
 
-/** Parse the deep-link query params (`?example=&view=&node=&q=`) from a query string. */
+/** Parse the deep-link query params (`?example=&view=&node=&q=&tour=`) from a query string. */
 export function parseDeepLinkParams(search: string): DeepLinkParams {
   const params = new URLSearchParams(search);
   const rawNode = params.get('node');
@@ -39,6 +41,7 @@ export function parseDeepLinkParams(search: string): DeepLinkParams {
     view: params.get('view') || null,
     node,
     q: q && q.trim() ? q : null,
+    tour: params.get('tour') === '1',
   };
 }
 
@@ -166,7 +169,7 @@ export function getGzipPlanParamFromHash(): string | null {
  * Remove the ?plan= query param and #gz= hash param from the URL without
  * triggering navigation. Preserves any other hash params.
  *
- * With `includeDeepLinks`, also drops `?example=` / `?view=` / `?node=` / `?q=` — used once the
+ * With `includeDeepLinks`, also drops `?example=` / `?view=` / `?node=` / `?q=` / `?tour=` — used once the
  * plan they pointed at has been replaced or cleared, so a reload does not
  * resurrect it.
  */

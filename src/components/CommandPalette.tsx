@@ -179,6 +179,7 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
     // Actions
     setShortcutsOverlayOpen,
     startWalkthrough,
+    setFeatureGuideOpen,
     applyDensityPreset,
     setViewMode,
     setTheme,
@@ -366,11 +367,19 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
     // --- Guided tour ---
     commands.push({
       id: 'start-walkthrough',
-      label: 'Start walkthrough',
+      label: 'Take the tour',
       category: 'View',
       kind: 'action',
       keywords: ['walkthrough', 'tour', 'guide', 'tutorial', 'help', 'intro', 'onboarding', 'demo'],
       execute: () => { void startWalkthrough(); },
+    });
+    commands.push({
+      id: 'feature-guide',
+      label: 'What it can do',
+      category: 'View',
+      kind: 'action',
+      keywords: ['features', 'guide', 'help', 'discover', 'questions', 'examples', 'learn', 'onboarding'],
+      execute: () => setFeatureGuideOpen(true),
     });
 
     // --- Keyboard shortcuts help ---
@@ -838,7 +847,7 @@ function useCommands(onExportPng: () => void, treeActions: TreeCommandActions): 
     inputPanelCollapsed, filterPanelCollapsed, detailPanelCollapsed, focusMode,
     hotspotsEnabled, treeCompareEnabled, annotations, anyPlanParsed,
     hasActualStats, hasAnyInput, canExportPng, multipleParsedPlans, diagnosticsAvailable,
-    setShortcutsOverlayOpen, startWalkthrough,
+    setShortcutsOverlayOpen, startWalkthrough, setFeatureGuideOpen,
     densitySelection, applyDensityPreset,
     setViewMode, setTheme, setColorScheme, setPalette, setFilters, setSankeyMetric,
     setNodeIndicatorMetric, setHighlightStyle, setVisualizationMaximized,

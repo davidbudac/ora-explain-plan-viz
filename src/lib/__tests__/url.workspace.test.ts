@@ -28,12 +28,18 @@ const baseFilters: FilterState = {
 describe('parseDeepLinkParams', () => {
   it('reads example, view, node and q together', () => {
     expect(parseDeepLinkParams('?example=22&view=tabular&node=4&q=HASH%20JOIN')).toEqual({
-      example: '22', view: 'tabular', node: 4, q: 'HASH JOIN',
+      example: '22', view: 'tabular', node: 4, q: 'HASH JOIN', tour: false,
     });
   });
 
   it('returns nulls for absent params', () => {
-    expect(parseDeepLinkParams('')).toEqual({ example: null, view: null, node: null, q: null });
+    expect(parseDeepLinkParams('')).toEqual({ example: null, view: null, node: null, q: null, tour: false });
+  });
+
+  it('reads tour=1 only', () => {
+    expect(parseDeepLinkParams('?example=22&tour=1').tour).toBe(true);
+    expect(parseDeepLinkParams('?tour=0').tour).toBe(false);
+    expect(parseDeepLinkParams('?tour=').tour).toBe(false);
   });
 
   it('accepts node=0 but rejects negative, fractional and non-numeric ids', () => {

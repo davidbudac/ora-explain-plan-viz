@@ -15,6 +15,8 @@
 //            node scripts/capture-showcase.mjs http://localhost:5173 9222 site/assets sankey
 //      A static shot also runs from the single-file build, with no dev server:
 //            node scripts/capture-showcase.mjs file://$PWD/dist-single/index.html 9222 site/assets diagnostics
+//      Name several shots with commas (hero,start,time). To run two at once, give each its own
+//      Chrome (another --remote-debugging-port and --user-data-dir): only the front tab gets clicks.
 //
 // GIFs are recorded at a 1280x800 viewport (dark theme) with a synthetic
 // cursor overlay, then encoded with ffmpeg (palettegen/paletteuse, 1000px
@@ -37,6 +39,8 @@ let VIEW_W = 1280;
 let VIEW_H = 800;
 const GIF_WIDTH = 1000;
 const GIF_FPS = 12;
+/** How much of the Cinema film the GIF records. */
+const CINEMA_SECONDS = 15;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -276,7 +280,8 @@ async function setSettings(partial) {
 }
 
 async function goto(url, { waitNodes = true, settle = 1200, filterPanel = false } = {}) {
-  await setSettings({ filterPanelCollapsed: !filterPanel });
+  // The "Where to look first" card would cover the plan it talks about.
+  await setSettings({ filterPanelCollapsed: !filterPanel, showAnalysisOverview: false });
   await cdp.send('Page.navigate', { url });
   await waitFor(`document.readyState === 'complete' && !!document.querySelector('#root > *')`, { label: 'app mount' });
   if (waitNodes) await waitFor(`document.querySelectorAll('.react-flow__node').length > 0`, { label: 'react-flow nodes' });
@@ -286,8 +291,10 @@ async function goto(url, { waitNodes = true, settle = 1200, filterPanel = false 
 
 // ----------------------------------------------------------------- recording
 class Recorder {
-  constructor(name) {
+  /** `clip`: a region in CSS pixels, to record one part of the window. */
+  constructor(name, { clip } = {}) {
     this.name = name;
+    this.clip = clip ? { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale: 1 } : undefined;
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), `shot-${name}-`));
     this.frames = [];
     this.running = false;
@@ -299,7 +306,7 @@ class Recorder {
     this.loop = (async () => {
       while (this.running) {
         const t = Date.now();
-        const res = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
+        const res = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, clip: this.clip });
         const file = path.join(this.dir, `f${String(this.frames.length).padStart(5, '0')}.png`);
         fs.writeFileSync(file, Buffer.from(res.data, 'base64'));
         this.frames.push({ file, t: t - this.t0 });
@@ -314,7 +321,7 @@ class Recorder {
     await sleep(ms);
   }
 
-  async stop({ tailHold = 1500 } = {}) {
+  async stop({ tailHold = 1500, video = false, width = GIF_WIDTH, colors = 128, dither = 'bayer:bayer_scale=4', fps = GIF_FPS, gifFrom = 0, gifSeconds } = {}) {
     await sleep(tailHold);
     this.running = false;
     await this.loop;
@@ -330,15 +337,24 @@ class Recorder {
       fs.linkSync(this.frames[idx].file, path.join(seqDir, `${String(n++).padStart(6, '0')}.png`));
     }
     const out = path.join(OUT_DIR, `${this.name}.gif`);
-    const vf = `scale=${GIF_WIDTH}:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`;
-    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(GIF_FPS), '-i', path.join(seqDir, '%06d.png'), '-vf', vf, '-loop', '0', out]);
+    const input = ['-nostdin', '-y', '-loglevel', 'error', '-framerate', String(GIF_FPS), '-i', path.join(seqDir, '%06d.png')];
+    if (video) {
+      // The landing page plays this; a GIF of moving gradients is ten times the size.
+      const mp4 = path.join(OUT_DIR, `${this.name}.mp4`);
+      execFileSync('ffmpeg', [...input, '-vf', 'scale=1200:-2:flags=lanczos', '-c:v', 'libx264', '-crf', '27', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4]);
+      console.log(`  saved ${mp4} (${(fs.statSync(mp4).size / 1024 / 1024).toFixed(2)} MB)`);
+    }
+    const trim = [...(gifFrom ? ['-ss', String(gifFrom)] : []), ...(gifSeconds ? ['-t', String(gifSeconds)] : [])];
+    const vf = `fps=${fps},scale=${width}:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=${colors}:stats_mode=diff[p];[s1][p]paletteuse=dither=${dither}:diff_mode=rectangle`;
+    execFileSync('ffmpeg', [...input, ...trim, '-vf', vf, '-loop', '0', out]);
     fs.rmSync(this.dir, { recursive: true, force: true });
     const { size } = fs.statSync(out);
     console.log(`  saved ${out} (${(size / 1024 / 1024).toFixed(2)} MB, ${n} frames, ${(total / 1000).toFixed(1)}s)`);
   }
 }
 
-async function screenshot(name) {
+/** `clip`: an element expression; the shot is cropped to it. */
+async function screenshot(name, { clip, trimRight = 0 } = {}) {
   await cursorAt(-100, -100, { show: false });
   // Park the real pointer over the side panel so no node hover toolbar / tooltip is captured.
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: VIEW_W - 30, y: VIEW_H - 30 });
@@ -346,7 +362,10 @@ async function screenshot(name) {
   await sleep(500);
   await setScale(2);
   await sleep(400);
-  const res = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  const box = clip && (await rectOf(clip));
+  if (clip && !box) throw new Error(`screenshot ${name}: clip element not found`);
+  const region = box && { x: box.x, y: box.y, width: box.w - trimRight, height: box.h, scale: 1 };
+  const res = await cdp.send('Page.captureScreenshot', { format: 'png', ...(region ? { clip: region } : {}) });
   await setScale(1);
   const file = path.join(OUT_DIR, name);
   fs.writeFileSync(file, Buffer.from(res.data, 'base64'));
@@ -373,6 +392,25 @@ async function openAccordion(title) {
   const isOpen = await evaluate(`${sel}?.open`);
   if (!isOpen) await clickAt(r.cx, r.cy);
   return sel;
+}
+
+/** One static screenshot of a deep link, at a viewport small enough to stay legible on the landing page. */
+async function still(file, query, { before, clip, trimRight, size = [1120, 700], ...options } = {}) {
+  await setViewport(...size);
+  await goto(`${APP}${query}`, { waitNodes: false, settle: 1800, ...options });
+  await before?.();
+  await screenshot(file, { clip, trimRight });
+  await setViewport(1280, 800);
+}
+/** The side panel's collapse handle overlaps the stage's right edge by this much. */
+const PANEL_HANDLE = 20;
+const CINEMA_STAGE = `document.querySelector('[data-tour="cinema"]')`;
+/** Start the Cinema film and skip `beats` beats into it. */
+async function startFilm({ beats }) {
+  await clickEl(btnByText('Play the execution'), { label: 'Play the execution' });
+  for (let i = 0; i < beats; i++) await clickEl(`document.querySelector('button[aria-label="Next beat"]')`, { label: 'Next beat', move: false });
+  await cursorAt(-100, -100, { show: false });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: VIEW_W - 30, y: VIEW_H - 30 });
 }
 
 // --------------------------------------------------------------------- shots
@@ -423,9 +461,8 @@ const SHOTS = {
 
   // 2. Hotspots + cardinality mismatch drill-down
   async hotspots() {
-    await goto(`${APP}?example=22&view=hierarchical`);
+    await goto(`${APP}?example=23&view=hierarchical`);
     await verify(`[...document.querySelectorAll('span,h4')].some(el => el.textContent.trim() === 'Hotspots')`, 'Hotspots panel visible');
-    await screenshot('hotspot.png');
     const rec = new Recorder('hotspots');
     await rec.start();
     await sleep(900);
@@ -443,11 +480,10 @@ const SHOTS = {
     await clickEl(`document.querySelector('button[title="Collapse"]')?.parentElement?.querySelector('button.flex-1')`, { label: 'first finding title' });
     await sleep(2000);
     await verify(`[...document.querySelectorAll('span,h4,div')].some(el => /Cardinality mismatch/i.test(el.textContent) && el.children.length === 0)`, 'cardinality mismatch shown in detail panel');
-    await screenshot('cardinality.png');
     // Back to the overview, then jump to the slowest operation.
     await pressKey('Escape', { keyCode: 27 });
     await sleep(900);
-    const slowest = await detailsByTitle('Slowest Ops');
+    const slowest = await detailsByTitle('Slowest ops');
     await clickEl(`${slowest}?.querySelector('div button')`, { label: 'first slowest op' });
     await sleep(1800);
     await rec.stop();
@@ -460,7 +496,7 @@ const SHOTS = {
     const rec = new Recorder('compare');
     await rec.start();
     await sleep(900);
-    await clickEl(btnByText('Add Plan'), { label: 'Add Plan' });
+    await clickEl(`document.querySelector('button[aria-label="Add plan"]')`, { label: 'add plan' });
     await sleep(600);
     // Plan B's empty state offers example cards; pick the partition-range one.
     await clickEl(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Partition Range Ite'))`, { label: 'example 28 card' });
@@ -488,16 +524,14 @@ const SHOTS = {
     await sleep(2500);
     await verify(`[...document.querySelectorAll('button')].some(b => b.title === 'Compare' && b.getAttribute('aria-selected') === 'true')`, 'Compare tab active');
     await rec.stop();
-    await screenshot('compare.png');
     await setViewport(1280, 800);
   },
 
   // 5. Sankey with metric toggle
   async sankey() {
-    await goto(`${APP}?example=21&view=sankey`, { waitNodes: false, filterPanel: true });
+    await goto(`${APP}?example=21&view=sankey`, { waitNodes: false });
     await waitFor(`document.querySelectorAll('svg path').length > 5`, { label: 'sankey paths' });
     await sleep(1000);
-    await screenshot('sankey.png');
     const rec = new Recorder('sankey');
     await rec.start();
     await sleep(900);
@@ -515,62 +549,87 @@ const SHOTS = {
 
   // 6. Annotate (note + highlight) and share via URL
   async annotate() {
-    await goto(`${APP}?example=02&view=hierarchical`);
+    await setViewport(1360, 840);
+    await goto(`${APP}?example=22&view=hierarchical`);
     const rec = new Recorder('annotate');
     await rec.start();
     await sleep(800);
-    const nodeA = `([...document.querySelectorAll('.react-flow__node')].find(n => /TABLE ACCESS/.test(n.textContent) && /FULL/.test(n.textContent) && ${VISIBLE_NODE_FILTER}(n)) || [...document.querySelectorAll('.react-flow__node')].filter(${VISIBLE_NODE_FILTER})[2])`;
-    await clickEl(nodeA, { label: 'node A (full scan)' });
-    await sleep(600);
-    const nodeAId = await evaluate(`document.querySelector('.react-flow__node.selected')?.getAttribute('data-id')`);
-    await clickEl(`document.querySelector('textarea[placeholder="Add a note..."]')`, { label: 'note textarea' });
-    await typeText('Full scan — candidate for index on ORDER_DATE');
-    await sleep(800);
-    await clickEl(`document.querySelector('button[title^="Orange"]')`, { label: 'orange highlight' });
+    // Everything from the toolbar above the box, so the viewer's eye stays in one place.
+    await clickEl(NODE(4), { label: 'the full scan' });
+    await sleep(700);
+    await clickEl(`document.querySelector('button[title^="Paint with"]')`, { label: 'highlight' });
     await sleep(900);
-    await clickEl(
-      `[...document.querySelectorAll('.react-flow__node')].find(n => n.getAttribute('data-id') !== ${JSON.stringify(String(nodeAId))} && /HASH JOIN|NESTED LOOPS|SORT/.test(n.textContent) && ${VISIBLE_NODE_FILTER}(n))`,
-      { label: 'node B' }
-    );
-    await sleep(500);
-    await clickEl(`document.querySelector('button[title^="Blue"]')`, { label: 'blue highlight' });
+    await clickEl(`document.querySelector('button[title="Add note"]')`, { label: 'add note' });
+    await sleep(400);
+    await typeText('Country, currency and language go together: try a column group');
     await sleep(900);
-    await clickEl(NODE(nodeAId), { label: 're-select node A' });
+    await clickEl(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save')`, { label: 'save note' });
+    await sleep(1400);
+    await verify(`${NODE(4)}.textContent.includes('column group') || !!document.querySelector('button[title="Edit note"]')`, 'note saved');
+    // The note made the card taller: bring all of it back into view.
+    await clickEl(`document.querySelector('.react-flow__controls-fitview')`, { label: 'fit view' });
     await sleep(1200);
-    await verify(`document.querySelector('textarea[placeholder="Add a note..."]')?.value.includes('Full scan')`, 'annotation text present');
-    await screenshot('annotations.png');
     // Share via URL.
     await clickEl(`document.querySelector('button[title="Share plan via URL"]')`, { label: 'share button' });
     await sleep(2200);
     await rec.stop();
-    await pressKey('Escape', { keyCode: 27 });
+    // Not while recording: a screenshot changes the frame size, which cuts the GIF short.
+    await sleep(5000); // the "Link copied" toast
+    await screenshot('annotations.png');
+    await setViewport(1280, 800);
   },
 
-  // 7. Hero screenshot (static)
+  // 7. Cinema: the execution as a film, from just before the rows outrun the estimate.
+  async cinema() {
+    await setViewport(1440, 860);
+    await goto(`${APP}?example=22&view=cinema`, { waitNodes: false, settle: 1500 });
+    await startFilm({ beats: 5 });
+    const stage = await rectOf(CINEMA_STAGE);
+    const rec = new Recorder('cinema', { clip: { ...stage, w: stage.w - PANEL_HANDLE } });
+    await rec.start();
+    await sleep(CINEMA_SECONDS * 1000);
+    await rec.stop({ tailHold: 0, video: true, width: 760, colors: 64, dither: 'none', fps: 8, gifFrom: 5, gifSeconds: 7 });
+    await setViewport(1280, 800);
+  },
+
+  // 8. Static screenshots, one per question on the landing page and in the docs.
   async hero() {
-    await goto(`${APP}?example=21&view=hierarchical`, { filterPanel: true });
+    await still('hero.png', '?example=22&view=hierarchical&node=4', { size: [1360, 800] });
     await verify(`document.documentElement.classList.contains('dark')`, 'dark theme active');
-    await screenshot('hero.png');
   },
-
-  // 8. Experimental: timeline Gantt (static)
-  async timeline() {
-    await goto(`${APP}?example=23&view=hierarchical`);
-    await clickEl(btnByText('Experimental'), { label: 'Experimental tab' });
-    await sleep(600);
-    const tl = await rectOf(btnByText('Timeline'));
-    if (tl) await clickAt(tl.cx, tl.cy);
-    await sleep(1500);
-    await screenshot('timeline.png');
+  async start() {
+    // An autosaved session or recent plans would replace the empty start screen.
+    await cdp.send('Page.navigate', { url: `${APP}vite.svg` });
+    await sleep(800);
+    await evaluate(`['oraplanviz.session.v1', 'oraplanviz.recent.v1'].forEach((key) => localStorage.removeItem(key))`);
+    await still('start.png', '', { size: [1280, 1088] });
   },
-
-  // 9. Diagnostics summary: AWR history per plan and the shared pool (static)
-  async diagnostics() {
-    await goto(`${APP}?example=30&view=diagnostics`, { waitNodes: false });
-    await waitFor(`document.body.innerText.includes('AWR history')`, { label: 'diagnostics summary' });
-    await sleep(600);
-    await screenshot('diagnostics.png');
-  },
+  estimates: () => still('cardinality.png', '?example=22&view=hierarchical&node=4', { size: [1280, 760] }),
+  time: () => still('hotspot.png', '?example=23&view=hierarchical'),
+  sankeyStill: () => still('sankey.png', '?example=21&view=sankey', { before: () => chooseOption(FLOW_SELECT, 'Total rows') }),
+  cinemaStill: () => still('cinema.png', '?example=22&view=cinema', {
+    size: [1440, 860],
+    clip: CINEMA_STAGE,
+    trimRight: PANEL_HANDLE,
+    before: async () => {
+      await startFilm({ beats: 6 });
+      await waitFor(`${CINEMA_STAGE}.textContent.includes('passes its estimate')`, { label: 'the misestimate beat' });
+      await sleep(2200);
+      await clickEl(`document.querySelector('button[aria-label="Pause"]')`, { label: 'Pause' });
+    },
+  }),
+  hints: () => still('hints.png', '?example=29&view=sql', {
+    before: async () => {
+      await clickEl(btnByText('Hints lens'), { label: 'Hints lens' });
+      await clickEl(`[...document.querySelectorAll('button,summary')].find(b => b.textContent.includes('Plan decisions'))`, { label: 'Plan decisions' });
+    },
+  }),
+  metadata: () => still('metadata.png', '?example=22&view=metadata', {
+    before: () => clickEl(btnByText('PLANVIZ.ORDERS'), { label: 'ORDERS table' }),
+  }),
+  compareStill: () => still('compare.png', '?example=31', { size: [1440, 640] }),
+  timeline: () => still('timeline.png', '?example=23&view=timeline', { size: [1360, 560] }),
+  diagnostics: () => still('diagnostics.png', '?example=30&view=diagnostics', { size: [1240, 640] }),
 };
 
 async function main() {
@@ -578,12 +637,22 @@ async function main() {
   cdp = await CDP.connect(CDP_PORT);
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
+  // Unsaved notes make the app ask before leaving the page, and navigation waits for the answer.
+  cdp.ws.addEventListener('message', (ev) => {
+    if (JSON.parse(ev.data).method === 'Page.javascriptDialogOpening') {
+      cdp.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+    }
+  });
+  // Only the front tab receives clicks: one run per Chrome instance.
+  await cdp.send('Page.bringToFront');
   await setScale(1);
 
   // Initial navigation (plain): gives us a same-origin page so localStorage is reachable.
   await cdp.send('Page.navigate', { url: `${APP}` });
   await waitFor(`document.readyState === 'complete' && !!document.querySelector('#root > *')`, { label: 'app mount' });
   await evaluate(`localStorage.setItem('theme', 'dark')`);
+  // The app's default look, whatever this Chrome profile was left with.
+  await setSettings({ palette: 'graphite', sankeyMetric: 'rows', nodeIndicatorMetric: undefined, hintLens: false, focusMode: false, hotspotsEnabled: true });
 
   const names = ONLY ? ONLY.split(',') : Object.keys(SHOTS);
   for (const name of names) {
@@ -591,11 +660,20 @@ async function main() {
     console.log(`shot: ${name}`);
     await SHOTS[name]();
   }
+  await cdp.send('Page.close');
   cdp.close();
   console.log('done.');
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error(err);
+  // What the page looked like when the step failed; then close it, or it stays in front of the next run.
+  const file = path.join(os.tmpdir(), 'capture-failure.png');
+  const saved = cdp?.send('Page.captureScreenshot', { format: 'png' }).then(({ data }) => {
+    fs.writeFileSync(file, Buffer.from(data, 'base64'));
+    console.error(`page at that moment: ${file}`);
+    return cdp.send('Page.close');
+  });
+  await Promise.race([saved?.catch(() => {}), sleep(5000)]);
   process.exit(1);
 });

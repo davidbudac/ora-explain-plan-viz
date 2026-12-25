@@ -136,7 +136,7 @@ function CinemaStage({ script, plan }: { script: ReplayScript; plan: ParsedPlan 
   const clear = 'rgba(4, 7, 12, 0)';
 
   return (
-    <div ref={stageRef} className="relative h-full w-full overflow-hidden select-none text-white" style={{ background: STAGE_BG }}>
+    <div ref={stageRef} data-tour="cinema" className="relative h-full w-full overflow-hidden select-none text-white" style={{ background: STAGE_BG }}>
       <CinemaCanvas
         script={script}
         clock={clock}

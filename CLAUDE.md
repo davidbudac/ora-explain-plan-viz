@@ -55,6 +55,7 @@ npm run build:single   # dist-single/index.html, opens from file://; v* tag → 
 ## Keep in sync (same change)
 
 - User-facing feature ships or changes → `site/docs.html` (and landing cards if relevant). Pushes to `main` deploy app + `site/` (`/welcome/`).
+- The questions the app answers: `lib/featureGuide.ts` (start screen, Help → What it can do) ↔ README ↔ `site/index.html`, same wording and order. Notes quote real numbers from the bundled examples.
 - Edit `scripts/gather_plan_metadata.sql` → run `node scripts/sync-plan-to-json.mjs` (a test fails otherwise).
 - Agent handoff's "Reading the numbers" + inventory fetch SQL (`lib/agentHandoff.ts`) ↔ the skill's copies. In `data-requests.md`, `SET SERVEROUTPUT OFF` must precede the statement or `DISPLAY_CURSOR(NULL, NULL)` shows SQL*Plus's own call.
 - DB Connect panel step names ↔ connector README Quick start + `site/docs.html#db-connector`. Connector install is `pipx install git+https://github.com/davidbudac/oraplanviz-db-connector.git` (not on PyPI).
