@@ -54,6 +54,7 @@ export function VisualizationTabs() {
     plans,
     comparePlanIndices,
     focusMode,
+    walkthroughOpen,
   } = usePlan();
   const narrowWorkspace = useNarrowWorkspace();
 
@@ -105,7 +106,7 @@ export function VisualizationTabs() {
         {viewMode === 'experimental' && <ExperimentalView />}
         {viewMode === 'ai' && <AiReportView />}
         {FILTERED_VIEWS.has(viewMode) && <NoMatchesBanner visible={noMatches} top={top} />}
-        <AnalysisOverview active={OVERVIEW_VIEW_MODES.has(viewMode) && !sideBySide} top={top} />
+        <AnalysisOverview active={OVERVIEW_VIEW_MODES.has(viewMode) && !sideBySide && !walkthroughOpen} top={top} />
       </div>
     </div>
   );

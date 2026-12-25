@@ -1,16 +1,126 @@
 # Oracle Execution Plan Visualizer
 
-### [**→ Open the app**](https://davidbudac.github.io/ora-explain-plan-viz/)
+**See your execution plans. Don't read them.**
 
-It runs in your browser, with no server. Use the [hosted copy](https://davidbudac.github.io/ora-explain-plan-viz/) (installable, works offline once visited) or download `oraplanviz-vX.Y.Z.html` from the [latest release](https://github.com/davidbudac/ora-explain-plan-viz/releases): one file, opened from disk, no internet needed.
+Paste DBMS_XPLAN or SQL Monitor output and get the picture: where the time and the rows went, where the optimizer guessed wrong, and what you can do about it.
 
-Paste an Oracle execution plan and get an interactive tree you can search, filter, annotate and compare. It reads DBMS_XPLAN output (including `ALLSTATS` and `ADVANCED`), SQL Monitor reports (text, XML or the ACTIVE HTML page), V$SQL_PLAN as JSON or CSV, and Tanel Poder's xbi.sql output.
+### [**→ Open the app**](https://davidbudac.github.io/ora-explain-plan-viz/) &nbsp;·&nbsp; [Take the two-minute tour](https://davidbudac.github.io/ora-explain-plan-viz/?example=22&tour=1)
 
-[![Tree view with hotspots](site/assets/hero.png)](https://davidbudac.github.io/ora-explain-plan-viz/?example=21)
+[![A plan as a tree. The full scan of ORDERS is selected: the optimizer expected 32 rows and got 20,000.](site/assets/hero.png)](https://davidbudac.github.io/ora-explain-plan-viz/?example=22&node=4)
 
-[Documentation](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html) · [Getting a plan out of Oracle](docs/input-formats.md) · [SQL scripts](scripts/README.md) · No plan at hand? Use **Load Example** in the app.
+It runs in your browser and your plans never leave it. Use the [hosted copy](https://davidbudac.github.io/ora-explain-plan-viz/) (installable, works offline once visited), or download `oraplanviz-vX.Y.Z.html` from the [latest release](https://github.com/davidbudac/ora-explain-plan-viz/releases): one file that opens from disk and loads nothing from the network.
 
-## Getting a plan in
+It reads DBMS_XPLAN output (including `ALLSTATS` and `ADVANCED`), SQL Monitor reports (text, XML or the ACTIVE HTML page), V$SQL_PLAN as JSON or CSV, and Tanel Poder's xbi.sql output.
+
+[What it answers](#what-do-you-want-to-know) · [Get your plan in](#get-your-plan-in) · [Run it yourself](#run-it-yourself) · [Documentation](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html) · [SQL scripts](scripts/README.md)
+
+## What do you want to know?
+
+People come to a plan with a question. These are the ones the app is built around, and each opens on a real plan from Oracle 19c.
+
+| Find the problem | Understand why | Do something about it |
+|---|---|---|
+| [Where did the time go?](#where-did-the-time-go) | [What did the optimizer know?](#what-did-the-optimizer-know) | [How do I pin or patch it?](#how-do-i-pin-or-patch-it) |
+| [Where did the optimizer guess wrong?](#where-did-the-optimizer-guess-wrong) | [Why did it pick this plan?](#why-did-it-pick-this-plan) | [How do I show it to someone?](#how-do-i-show-it-to-someone) |
+| [How did it actually run?](#how-did-it-actually-run) | [What changed between two plans?](#what-changed-between-two-plans) | [Can my coding agent help?](#can-my-coding-agent-help) |
+| [Which step moves the most data?](#which-step-moves-the-most-data) | [Why was it fast yesterday?](#why-was-it-fast-yesterday) | |
+
+### Where did the time go?
+
+The operation that did the most work gets a red ring. Time is counted per operation, without its children, so the top of the plan is not blamed for what happens below it. Beside the tree, the advisor lists what it found, worst first: its 18 rules look for misestimates, spills to disk, Cartesian joins, implicit conversions, missed partition pruning, skewed parallel servers and more. Click a finding to jump to its operation.
+
+![Findings and hotspots](site/assets/hotspots.gif)
+
+[Open a sort that spilled to disk](https://davidbudac.github.io/ora-explain-plan-viz/?example=23)
+
+### Where did the optimizer guess wrong?
+
+Every operation puts the estimate next to what came back. A slider hides everything except the bad guesses, so a plan of 200 lines becomes a plan of five.
+
+The comparison is done the way Oracle counts. E-Rows is for one start and A-Rows is for all of them, so an index scan with E-Rows 4 and A-Rows 80,000 is fine if it started 20,000 times. The app multiplies before it compares, and leaves that line alone.
+
+[Open a plan that expected 32 rows and got 20,000](https://davidbudac.github.io/ora-explain-plan-viz/?example=22&node=4)
+
+### How did it actually run?
+
+Cinema plays the execution as a short film. Rows rise through the plan between two thin banks, which are the estimate. A flow that breaks out of its banks turns red. Captions explain each operation as it starts to work.
+
+[![Cinema: the rows from the ORDERS scan burst out of their estimate and turn red](site/assets/cinema.gif)](https://davidbudac.github.io/ora-explain-plan-viz/?example=22&view=cinema)
+
+The timing is real when the plan has it: SQL Monitor reports give each operation's active window, and the film says so. Plans with estimates only still play, labelled as simulated. SQL Monitor reports also get a [timeline](https://davidbudac.github.io/ora-explain-plan-viz/?example=23&view=timeline) of when each operation was active, coloured by wait class.
+
+### Which step moves the most data?
+
+In the Sankey view, the width of a band is the number of rows that pass through it. Switch it to cost or time and the same plan can look quite different.
+
+[![Sankey of a star query: a million rows leave SALES and 25 reach the client](site/assets/sankey.png)](https://davidbudac.github.io/ora-explain-plan-viz/?example=21&view=sankey)
+
+### What did the optimizer know?
+
+So why did it expect 32 rows? The query filters on ship country, currency and language, and each of those columns has 25 values:
+
+> 500,000 orders ÷ 25 ÷ 25 ÷ 25 = **32**
+
+But in this table the country decides the other two, so dividing once was enough: 500,000 ÷ 25 is the 20,000 that came. Without column-group statistics, the optimizer could not know.
+
+A plan shows none of that. A metadata bundle does: table, column and index statistics, partitioning, constraints, and any baselines, SQL profiles, patches or directives on the statement. With one attached:
+
+- operations are marked for stale or missing statistics, and for misestimates on columns without a histogram
+- the details panel shows the object and column statistics next to the predicates
+- the Metadata tab browses the tables, indexes and columns, and pops out into its own window
+- the advisor rules that need it (unused index, statistics issues, function on an indexed column) switch on
+
+Get a bundle from [`plan_to_json.sql`](#plan-and-metadata-in-one-paste-plan_to_jsonsql), from the [DB connector](#optional-connect-to-the-database), or from [`scripts/gather_plan_metadata.sql`](scripts/README.md#gather_plan_metadatasql). The app's *Gather script* button fills in the SQL ID for you.
+
+[Open this plan's metadata](https://davidbudac.github.io/ora-explain-plan-viz/?example=22&view=metadata)
+
+### Why did it pick this plan?
+
+The SQL tab marks each hint as used, not used or misspelt, with the reason Oracle gives. Below it, the plan's decisions are sorted into the ones your hints made and the ones the optimizer made by itself. The *Hints* button in the tree pins every hint to the operation it acts on. The reasons come from the hint report that DBMS_XPLAN prints since 19c.
+
+[![A hinted statement: used hints in green, a misspelt one in red, and the list of plan decisions below](site/assets/hints.png)](https://davidbudac.github.io/ora-explain-plan-viz/?example=29&view=sql)
+
+### What changed between two plans?
+
+Load the plan from before and the plan from after. The Compare tab matches operations even when their Ids have moved, and shows the difference in cost, rows, time, starts and memory for each. The trees and the tables also open side by side.
+
+[![Compare before and after plans](site/assets/compare.gif)](https://davidbudac.github.io/ora-explain-plan-viz/?example=31)
+
+### Why was it fast yesterday?
+
+A plan is one execution. A bundle gathered for a SQL ID also records the statement over time, and the **Diagnostics** tab shows it:
+
+- AWR history per plan hash value: which plan ran when, where it changed, and how much slower one plan is than another
+- the child cursors in the shared pool (on RAC, of every instance): why each was not shared, the binds it was built with, adaptive cursor sharing ranges
+
+[![Diagnostics for one SQL ID: two plans, one of them 4.5 times slower](site/assets/diagnostics.png)](https://davidbudac.github.io/ora-explain-plan-viz/?example=30)
+
+Run `@plan_to_json.sql <sql_id>` and paste its output, or load the plan and drop the `bundle.json` from `@gather_plan_metadata.sql <sql_id>` onto it. The AWR history needs the Diagnostics Pack; the child cursors don't. [More in the docs](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html#diagnostics).
+
+### How do I pin or patch it?
+
+Pin the good plan with a **SQL Plan Baseline** (DBMS_SPM), or steer the statement with a **SQL Patch** (DBMS_SQLDIAG) whose hints come from the plan's own outline. The app writes the script with the SQL ID and plan hash filled in, and with checks to run before and after. You read it, and you run it. [More in the docs](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html#baseline).
+
+### How do I show it to someone?
+
+Highlight an operation and write a note on it. Then send a link that holds the whole plan and your notes, or export a report for a client: the plan, your notes and the findings in one HTML file, or printed to PDF.
+
+![Highlight an operation, add a note and share the plan as a link](site/assets/annotate.gif)
+
+### Can my coding agent help?
+
+*Agent handoff* builds one Markdown prompt for Claude Code, Codex, ChatGPT or another agent: the plan, the app's findings, your question, how to read Oracle's numbers, and the SQL to fetch whatever is missing. It goes nowhere until you paste it.
+
+The [`oracle-plan-analysis`](skills/oracle-plan-analysis/SKILL.md) skill teaches the agent the workflow. Install it with `npx skills add davidbudac/ora-explain-plan-viz`, or download it from the dialog.
+
+### And while you work
+
+- **Views**: a sortable table, the raw text, SQL Monitor's activity and binds, and an *Experimental* tab with an E-Rows vs A-Rows scatter and a wasted-work waterfall
+- **Filters** by operation, predicate, cost, rows, time and size of the misestimate
+- **Keyboard**: arrow keys walk the tree, `Cmd+K` (`Ctrl+K`) finds any command, `Z` clears everything but the plan
+- **Appearance**: light and dark themes, 5 palettes, 8 node colour schemes, three densities
+
+## Get your plan in
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/ways-in-dark.png">
@@ -51,11 +161,13 @@ The plan rides in the URL fragment (`#gz=…`), which browsers never send to the
 
 ### Plan and metadata in one paste: `plan_to_json.sql`
 
-[`scripts/plan_to_json.sql`](scripts/plan_to_json.sql) takes the same arguments and prints the plan plus the [schema metadata](#schema-metadata) of the objects it touches as one JSON block. Paste the terminal output into the app, or save it and drop the file. Its `CURSOR` source reads `ADVANCED ALLSTATS LAST`, so outline, peeked binds and hint report come along. `NOMETA` skips the metadata.
+[`scripts/plan_to_json.sql`](scripts/plan_to_json.sql) takes the same arguments and prints the plan plus the [metadata](#what-did-the-optimizer-know) of the objects it touches as one JSON block. Paste the terminal output into the app, or save it and drop the file. Its `CURSOR` source reads `ADVANCED ALLSTATS LAST`, so outline, peeked binds and hint report come along. `NOMETA` skips the metadata.
 
 ### Paste or drop
 
 Paste any supported format into the input box and press `Cmd+Enter` (`Ctrl+Enter`), drop a file anywhere on the window, or press `Cmd+O` (`Ctrl+O`). [docs/input-formats.md](docs/input-formats.md) has the query for each format.
+
+![Paste a plan and explore the tree](site/assets/explore.gif)
 
 ### Optional: connect to the database
 
@@ -72,67 +184,6 @@ Paste any supported format into the input box and press `Cmd+Enter` (`Ctrl+Enter
 4. Open **DB Connect** in the app, paste the token, connect, and pick a statement. Leave **Attach DB metadata** checked to load the schema metadata as well.
 
 Details: the connector's [Quick start](https://github.com/davidbudac/oraplanviz-db-connector#quick-start) and the [site docs](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html#db-connector).
-
-## Schema metadata
-
-A plan doesn't say whether stats were stale, which columns have histograms or which indexes exist. A metadata bundle does: table, column and index statistics, partitioning, constraints, and any baselines, SQL profiles, patches or directives on the statement. Attach one and:
-
-- plan nodes get badges for stale stats, missing stats, and estimate errors on columns without a histogram
-- the details panel shows the object and column statistics next to the predicates
-- the Metadata tab browses the tables, indexes and columns, and pops out into its own window
-- the advisor rules that need schema data (unused index, stats issues, function on an indexed column) switch on
-
-Get a bundle from `plan_to_json.sql`, from the DB connector, or from [`scripts/gather_plan_metadata.sql`](scripts/README.md#gather_plan_metadatasql). The app's *Gather script* button fills in the SQL ID for you. The *Cardinality Trap (NL)* and *Partition Range Iterator* examples come with a bundle attached.
-
-## Statement diagnostics
-
-A plan is one execution. A bundle gathered for a SQL ID also records the statement over time, and the app shows it in a **Diagnostics** tab:
-
-- AWR history per plan hash value: which plan ran when, where it changed, and how much slower one plan is than another
-- the child cursors in the shared pool (on RAC, of every instance): why each was not shared, the binds it was built with, adaptive cursor sharing ranges
-- chips for what stands out, such as *Slower plan 4.5×*, *Plan changes 2* or *Bind-aware 4 of 7*
-
-[![Diagnostics summary for one SQL ID](site/assets/diagnostics.png)](https://davidbudac.github.io/ora-explain-plan-viz/?example=30)
-
-To get it: run `@plan_to_json.sql <sql_id>` and paste its output into the app, or load the plan and drop the `bundle.json` from `@gather_plan_metadata.sql <sql_id>` onto it. A plan loaded through the DB connector (0.2.1 or later) with *Attach DB metadata* checked brings the bundle along. Then open *Diagnostics*. The AWR history needs the Diagnostics Pack; the tab shows when the bundle holds the history or the cursors. Try it with the [*Plan Flip (SQL history)* example](https://davidbudac.github.io/ora-explain-plan-viz/?example=30); details in the [site docs](https://davidbudac.github.io/ora-explain-plan-viz/welcome/docs.html#diagnostics).
-
-## What you can do with a plan
-
-### Explore
-
-The app detects the format, draws the tree and shows estimates, actuals, predicates and metadata for any node. Arrow keys move through the tree.
-
-![Paste a plan and explore the tree](site/assets/explore.gif)
-
-### Find the problem
-
-Advisor findings (cardinality mismatches, spills, nested loops over many rows and more) and the slowest operations come first. Click one to jump to its node.
-
-![Findings and hotspots](site/assets/hotspots.gif)
-
-### Compare two plans
-
-Load a before/after pair, view them side by side, then open the Compare tab for per-operation differences. `Cmd+K` opens the command palette.
-
-![Compare before and after plans](site/assets/compare.gif)
-
-### Annotate and share
-
-Add notes and colour highlights to nodes. Save them as JSON, or put the plan and your notes into a share link.
-
-![Annotate nodes and share via URL](site/assets/annotate.gif)
-
-### Hand off to an agent
-
-*File → Agent handoff* builds one Markdown prompt for Claude Code, Codex, ChatGPT or another agent: the plan, the app's analysis, your question, how to read Oracle's numbers, and the SQL to fetch whatever is missing. The [`oracle-plan-analysis`](skills/oracle-plan-analysis/SKILL.md) skill teaches the agent the workflow (`npx skills add davidbudac/ora-explain-plan-viz`, or download it from the dialog).
-
-### Also
-
-| | |
-|---|---|
-| **Views**: Tabular, Sankey, Plan Text, SQL, and an Experimental tab (timeline with ASH wait classes, E-Rows vs A-Rows scatter, wasted-work waterfall) | **Filters** by operation, predicate, cost/rows/time range and cardinality mismatch |
-| **SQL Plan Baseline / SQL Patch** scripts (DBMS_SPM / DBMS_SQLDIAG), with patch hints taken from the plan's outline | **Hints**: the Hint Report and outline decisions drawn on the operations they affect |
-| **Client report**: plan, notes and findings as one self-contained HTML file, or printed to PDF | **Appearance**: light and dark themes, 5 palettes, 8 node colour schemes, three densities, focus mode (`Z`) |
 
 ## Run it yourself
 

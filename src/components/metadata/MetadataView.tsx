@@ -81,7 +81,7 @@ export function MetadataView() {
   const indexCount = objects.filter((o) => o.type === 'INDEX').length;
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-slate-900">
+    <div data-tour="metadata" className="h-full flex flex-col bg-white dark:bg-slate-900">
       <div className="shrink-0 px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 min-w-0 overflow-hidden">
           <span className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">

@@ -1,18 +1,29 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePlan } from '../hooks/usePlanContext';
+import { SAMPLE_PLANS } from '../examples';
 import {
-  WALKTHROUGH_STEPS,
+  TOUR_SAMPLE_NAME,
   computeCardPosition,
   pickTourNodeId,
+  resolveWalkthroughSteps,
   spotlightRect,
   type Rect,
   type Size,
   type WalkthroughStep,
+  type WalkthroughView as TourView,
 } from '../lib/walkthrough';
+import type { ViewMode } from '../lib/types';
 import { BTN_PRIMARY, BTN_SECONDARY, FOCUS_RING, Z_WALKTHROUGH } from './ui';
 
-const CARD_WIDTH = 340;
+const CARD_WIDTH = 360;
+
+const TOUR_VIEW_MODES: Record<TourView, ViewMode> = {
+  tree: 'hierarchical',
+  cinema: 'experimental',
+  metadata: 'metadata',
+  sankey: 'sankey',
+};
 /** Used for the first paint, before the card has been measured. */
 const FALLBACK_CARD_HEIGHT = 200;
 const MEASURE_INTERVAL_MS = 250;
@@ -46,6 +57,18 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'));
 }
 
+/** The four rectangles that cover the viewport around `hole`. */
+function rectsAround(hole: Rect, viewport: Size): Rect[] {
+  const bottom = hole.top + hole.height;
+  const right = hole.left + hole.width;
+  return [
+    { top: 0, left: 0, width: viewport.width, height: hole.top },
+    { top: bottom, left: 0, width: viewport.width, height: Math.max(0, viewport.height - bottom) },
+    { top: hole.top, left: 0, width: hole.left, height: hole.height },
+    { top: hole.top, left: right, width: Math.max(0, viewport.width - right), height: hole.height },
+  ];
+}
+
 export interface WalkthroughViewProps {
   steps: WalkthroughStep[];
   index: number;
@@ -53,6 +76,8 @@ export interface WalkthroughViewProps {
   onBack: () => void;
   /** Skip tour, Escape and Finish all end the tour. */
   onClose: () => void;
+  /** Offered on the last card: end the tour and list every feature. */
+  onExplore?: () => void;
 }
 
 /**
@@ -60,7 +85,7 @@ export interface WalkthroughViewProps {
  * `data-tour` anchor, and a card with the copy and controls. Props-only so it
  * can be tested without the plan context.
  */
-export function WalkthroughView({ steps, index, onNext, onBack, onClose }: WalkthroughViewProps) {
+export function WalkthroughView({ steps, index, onNext, onBack, onClose, onExplore }: WalkthroughViewProps) {
   const step = steps[index];
   const isFirst = index === 0;
   const isLast = index === steps.length - 1;
@@ -157,7 +182,8 @@ export function WalkthroughView({ steps, index, onNext, onBack, onClose }: Walkt
 
   // Keep Tab inside the card (the page underneath is dimmed and inert in spirit).
   const onCardKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Tab' || !cardRef.current) return;
+    // An interactive step invites the user to press something outside the card.
+    if (event.key !== 'Tab' || !cardRef.current || step.interactive) return;
     const items = focusableIn(cardRef.current);
     if (items.length === 0) return;
     const first = items[0];
@@ -178,7 +204,11 @@ export function WalkthroughView({ steps, index, onNext, onBack, onClose }: Walkt
   const spotlight = targetRect ? spotlightRect(targetRect, viewport) : null;
 
   return createPortal(
-    <div className="fixed inset-0" style={{ zIndex: Z_WALKTHROUGH }} data-walkthrough-layer>
+    <div className="fixed inset-0 pointer-events-none" style={{ zIndex: Z_WALKTHROUGH }} data-walkthrough-layer>
+      {/* Clicks never reach the page, except through the spotlight of an interactive step. */}
+      {(spotlight && step.interactive ? rectsAround(spotlight, viewport) : [{ top: 0, left: 0, ...viewport }]).map((r, i) => (
+        <div key={i} aria-hidden="true" data-walkthrough-blocker className="absolute pointer-events-auto" style={r} />
+      ))}
       {spotlight ? (
         <div
           aria-hidden="true"
@@ -199,12 +229,12 @@ export function WalkthroughView({ steps, index, onNext, onBack, onClose }: Walkt
       <div
         ref={cardRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={!step.interactive}
         aria-labelledby={titleId}
         aria-describedby={bodyId}
         data-placement={position.placement}
         onKeyDown={onCardKeyDown}
-        className="absolute rounded-xl border border-slate-200 bg-white p-4 text-slate-700 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 motion-safe:transition-[top,left] motion-safe:duration-200 motion-safe:ease-out"
+        className="pointer-events-auto absolute rounded-xl border border-slate-200 bg-white p-4 text-slate-700 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 motion-safe:transition-[top,left] motion-safe:duration-200 motion-safe:ease-out"
         style={{ top: position.top, left: position.left, width: `min(${CARD_WIDTH}px, calc(100vw - 16px))` }}
       >
         <div className="mb-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -234,12 +264,17 @@ export function WalkthroughView({ steps, index, onNext, onBack, onClose }: Walkt
             onClick={onClose}
             className={`rounded px-1 py-0.5 text-xs font-medium text-slate-500 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-100 ${FOCUS_RING}`}
           >
-            Skip tour
+            {isLast ? 'Close' : 'Skip tour'}
           </button>
           <div className="flex items-center gap-2">
-            {!isFirst && (
+            {!isFirst && !(isLast && onExplore) && (
               <button type="button" onClick={onBack} className={BTN_SECONDARY}>
                 Back
+              </button>
+            )}
+            {isLast && onExplore && (
+              <button type="button" onClick={onExplore} className={BTN_SECONDARY}>
+                See everything it can do
               </button>
             )}
             <button
@@ -258,33 +293,66 @@ export function WalkthroughView({ steps, index, onNext, onBack, onClose }: Walkt
   );
 }
 
-/** Context-wired tour: owns the step index and the per-step side effects. */
+const TOUR_SAMPLE_TEXT = SAMPLE_PLANS.find((sample) => sample.name === TOUR_SAMPLE_NAME)?.data;
+
+/** Context-wired tour: owns the step index and the per-step side effects (view, selection). */
 export function Walkthrough() {
   const {
-    setWalkthroughOpen, parsedPlan, advisorReport, selectedNodeIds, selectNode, setDetailPanelCollapsed,
+    setWalkthroughOpen, setFeatureGuideOpen, rawInput, parsedPlan, advisorReport, metadataBundle,
+    selectNode, setDetailPanelCollapsed,
+    setViewMode, experimentalSubView, setExperimentalSubView, sankeyMetric, setSankeyMetric,
   } = usePlan();
   const [index, setIndex] = useState(0);
-  const step = WALKTHROUGH_STEPS[index];
+  const steps = useMemo(
+    () => resolveWalkthroughSteps({
+      plan: parsedPlan,
+      report: advisorReport,
+      hasMetadata: metadataBundle !== null,
+      isTourSample: rawInput === TOUR_SAMPLE_TEXT,
+    }),
+    [parsedPlan, advisorReport, metadataBundle, rawInput],
+  );
+  const step = steps[index];
 
-  const close = useCallback(() => setWalkthroughOpen(false), [setWalkthroughOpen]);
-  const next = useCallback(() => setIndex((i) => Math.min(i + 1, WALKTHROUGH_STEPS.length - 1)), []);
+  // These choices are remembered across visits; the tour only borrows them.
+  const [original] = useState({ experimentalSubView, sankeyMetric });
+  const close = useCallback(() => {
+    setExperimentalSubView(original.experimentalSubView);
+    setSankeyMetric(original.sankeyMetric);
+    setViewMode('hierarchical');
+    setWalkthroughOpen(false);
+  }, [original, setExperimentalSubView, setSankeyMetric, setViewMode, setWalkthroughOpen]);
+  const explore = useCallback(() => {
+    close();
+    setFeatureGuideOpen(true);
+  }, [close, setFeatureGuideOpen]);
+  const lastIndex = steps.length - 1;
+  const next = useCallback(() => setIndex((i) => Math.min(i + 1, lastIndex)), [lastIndex]);
   const back = useCallback(() => setIndex((i) => Math.max(i - 1, 0)), []);
 
-  // Entering a step with an action runs it once per step (not on every re-render).
-  const hasSelection = selectedNodeIds.length > 0;
-  const selectionRef = useRef({ hasSelection, parsedPlan, advisorReport, selectNode, setDetailPanelCollapsed });
+  const view = step?.view;
+  const hasActualStats = Boolean(parsedPlan?.hasActualStats);
   useEffect(() => {
-    selectionRef.current = { hasSelection, parsedPlan, advisorReport, selectNode, setDetailPanelCollapsed };
+    if (!view) return;
+    if (view === 'cinema') setExperimentalSubView('cinema');
+    if (view === 'sankey') setSankeyMetric(hasActualStats ? 'actualRows' : 'rows');
+    setViewMode(TOUR_VIEW_MODES[view]);
+  }, [view, index, hasActualStats, setExperimentalSubView, setSankeyMetric, setViewMode]);
+
+  // Entering a step with an action runs it once per step (not on every re-render).
+  const selectionRef = useRef({ parsedPlan, advisorReport, selectNode, setDetailPanelCollapsed });
+  useEffect(() => {
+    selectionRef.current = { parsedPlan, advisorReport, selectNode, setDetailPanelCollapsed };
   });
   const action = step?.action;
   useEffect(() => {
     if (action !== 'selectHotNode') return;
-    const { hasSelection: selected, parsedPlan: plan, advisorReport: report, selectNode: select, setDetailPanelCollapsed: expand } = selectionRef.current;
+    const { parsedPlan: plan, advisorReport: report, selectNode: select, setDetailPanelCollapsed: expand } = selectionRef.current;
     expand(false);
-    if (selected) return;
+    // The card describes this operation, so it is selected even when another one was.
     const target = pickTourNodeId(plan, report);
     if (target !== null) select(target);
   }, [action, index]);
 
-  return <WalkthroughView steps={WALKTHROUGH_STEPS} index={index} onNext={next} onBack={back} onClose={close} />;
+  return <WalkthroughView steps={steps} index={index} onNext={next} onBack={back} onClose={close} onExplore={explore} />;
 }

@@ -85,6 +85,12 @@ export const EXAMPLE_DESCRIPTIONS: Record<string, ExampleDescription> = {
     view: 'diagnostics',
     featured: true,
   },
+  // Two real 19c captures of one join (DISPLAY_CURSOR 'ALLSTATS LAST' on SOE.ORDERS / SOE.ORDER_ITEMS), verbatim, one
+  // after the other: the parser fixtures allstats-nlj-batching.txt and allstats-batched-rowid.txt.
+  '31-dbms_xplan-Hint On and Off (two plans)': {
+    description: 'Two plans in one paste: the same join with and without NO_NLJ_BATCHING. The shape changes, the work does not.',
+    view: 'compare',
+  },
 };
 
 export function getExampleDescription(stem: string): ExampleDescription | undefined {

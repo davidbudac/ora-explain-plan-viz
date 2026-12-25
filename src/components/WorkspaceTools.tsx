@@ -244,7 +244,7 @@ export function WorkspaceTools({ narrow }: { narrow: boolean }) {
           view controls between them scroll sideways (no scrollbar) once the
           canvas is too narrow to hold them — never wrap onto a second row. The
           padding keeps focus rings from being clipped by the scroller. */}
-      <div data-tour="view-controls" className="flex-1 min-w-0 -my-1 px-1 py-1 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-none">
+      <div className="flex-1 min-w-0 -my-1 px-1 py-1 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-none">
         <ViewControls />
       </div>
       {/* Wide screens toggle the docked details panel from its edge tab; only the

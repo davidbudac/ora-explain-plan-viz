@@ -39,4 +39,28 @@ describe('?view= deep link', () => {
     const ctx = await start('');
     expect(ctx.current().experimentalSubView).toBe('cinema');
   });
+
+  it('opens the schema metadata tab by its plain name', async () => {
+    const ctx = await start('?example=28&view=metadata');
+    expect(ctx.current().viewMode).toBe('metadata');
+  });
+});
+
+describe('?tour=1 deep link', () => {
+  it('starts the tour on the plan in the link', async () => {
+    const ctx = await start('?example=13&tour=1');
+    expect(ctx.current().parsedPlan).not.toBeNull();
+    expect(ctx.current().walkthroughOpen).toBe(true);
+  });
+
+  it('loads the tour sample when the link has no plan', async () => {
+    const ctx = await start('?tour=1');
+    expect(ctx.current().parsedPlan).not.toBeNull();
+    expect(ctx.current().walkthroughOpen).toBe(true);
+  });
+
+  it('is off by default', async () => {
+    const ctx = await start('?example=13');
+    expect(ctx.current().walkthroughOpen).toBe(false);
+  });
 });

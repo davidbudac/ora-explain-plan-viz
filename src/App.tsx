@@ -19,15 +19,13 @@ import { PopoutWindow } from './components/PopoutWindow';
 import { BaselineScriptModal } from './components/BaselineScriptModal';
 import { ClientReportModal } from './components/ClientReportModal';
 import { AgentHandoffDialog } from './components/AgentHandoffDialog';
-import { PrivacyBadge } from './components/PrivacyBadge';
+import { FeatureGuideDialog } from './components/guide/FeatureGuideDialog';
+import { StartScreen } from './components/guide/StartScreen';
 import { MetadataExplorer } from './components/metadata/MetadataExplorer';
 import { BundleAttachChooser, ExampleBadges } from './components/InputPanel';
-import { CopyButton, FOCUS_RING, BTN_PRIMARY } from './components/ui';
+import { FOCUS_RING } from './components/ui';
 import { SAMPLE_PLANS_BY_CATEGORY, FEATURED_SAMPLE_PLANS } from './examples';
 import type { SamplePlan } from './examples';
-import { SUPPORTED_FORMATS } from './lib/formats';
-import { describeRecentPlan } from './lib/session';
-import type { RecentPlan } from './lib/session';
 import { dragHasFiles } from './lib/dropFiles';
 
 function MetadataPopoutContent({ onReturn }: { onReturn: () => void }) {
@@ -260,105 +258,6 @@ function DropOverlay() {
   );
 }
 
-function RecentPlansList({
-  entries,
-  onOpen,
-  onRemove,
-}: {
-  entries: RecentPlan[];
-  onOpen: (entry: RecentPlan) => void;
-  onRemove: (id: string) => void;
-}) {
-  return (
-    <ul className="flex flex-col gap-1.5">
-      {entries.map((entry) => (
-        <li
-          key={entry.id}
-          className="flex items-stretch rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-colors"
-        >
-          <button
-            type="button"
-            onClick={() => onOpen(entry)}
-            className={`min-w-0 flex-1 px-3 py-2 text-left rounded-l-lg hover:bg-slate-50 dark:hover:bg-slate-700/50 ${FOCUS_RING}`}
-          >
-            <span className="block text-sm font-medium text-slate-700 dark:text-slate-200 truncate">{entry.label}</span>
-            <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">{describeRecentPlan(entry)}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onRemove(entry.id)}
-            aria-label={`Remove ${entry.label} from recent plans`}
-            title="Remove from recent plans"
-            className={`shrink-0 w-9 flex items-center justify-center rounded-r-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/50 ${FOCUS_RING}`}
-          >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const PLAN_SNIPPETS: Array<{ title: string; hint: string; sql: string }> = [
-  {
-    title: 'DBMS_XPLAN with runtime statistics',
-    hint: 'Run the statement with the GATHER_PLAN_STATISTICS hint (or STATISTICS_LEVEL=ALL) first to get A-Rows / A-Time.',
-    sql: "SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY_CURSOR(:sql_id, NULL, 'ALLSTATS LAST +PREDICATE +NOTE +OUTLINE'));",
-  },
-  {
-    title: 'SQL Monitor XML report (richest)',
-    hint: 'Needs the Tuning Pack. Includes actual rows, time, ASH activity and bind values.',
-    sql: "SELECT DBMS_SQL_MONITOR.REPORT_SQL_MONITOR(sql_id => :sql_id, type => 'XML', report_level => 'ALL') FROM dual;",
-  },
-  {
-    title: 'V$SQL_PLAN as CSV',
-    hint: 'SQL*Plus, SQLcl and SQL Developer can all export this query as CSV. Use v$sql_plan for estimates only, or the _statistics_all view for actual rows and time.',
-    sql: "set markup csv on\nselect * from v$sql_plan_statistics_all\n where sql_id = '&sql_id' and child_number = 0\n order by id;",
-  },
-];
-
-function HowToGetAPlan() {
-  return (
-    <details className="group rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-left">
-      <summary
-        className={`cursor-pointer select-none list-none flex items-center justify-between gap-2 px-4 py-3 text-sm font-medium text-slate-900 dark:text-slate-100 rounded-xl ${FOCUS_RING}`}
-      >
-        How to get a plan
-        <svg className="w-4 h-4 text-slate-400 motion-safe:transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-        </svg>
-      </summary>
-      <div className="px-4 pb-4 flex flex-col gap-3">
-        {PLAN_SNIPPETS.map((snippet) => (
-          <div key={snippet.title}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">{snippet.title}</div>
-              <CopyButton text={snippet.sql} label="Copy SQL" />
-            </div>
-            <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs px-2 py-1.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800">
-              {snippet.sql}
-            </pre>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{snippet.hint}</p>
-          </div>
-        ))}
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Paste the output above — every format below is detected automatically:
-        </p>
-        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
-          {SUPPORTED_FORMATS.map((format) => (
-            <li key={format.id} className="text-slate-600 dark:text-slate-300">
-              <span className="font-medium">{format.name}</span>
-              <span className="text-slate-500 dark:text-slate-400"> — {format.hint}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </details>
-  );
-}
-
 const LEFT_PANEL_MIN = 200;
 const RIGHT_PANEL_MIN = 300;
 const PANEL_MAX_RATIO = 0.3;
@@ -407,7 +306,7 @@ function AppContent() {
   const narrowWorkspace = useNarrowWorkspace();
   const {
     plans, activePlanIndex, viewMode, visualizationMaximized, setVisualizationMaximized, loadExample,
-    loadFiles, recentPlans, openRecentPlan, removeRecentPlan, pendingBundleChoice, resolveBundleChoice,
+    loadFiles, pendingBundleChoice, resolveBundleChoice,
     metadataBundle, metadataPopoutOpen, setMetadataPopoutOpen,
     baselineDialogOpen, baselineDialogKind, setBaselineDialogOpen,
     reportDialogOpen, setReportDialogOpen,
@@ -415,9 +314,8 @@ function AppContent() {
     filterPanelCollapsed, setFilterPanelCollapsed,
     detailPanelCollapsed, setDetailPanelCollapsed,
     focusMode, setFocusMode,
-    walkthroughOpen, setWalkthroughOpen, startWalkthrough,
+    walkthroughOpen, setWalkthroughOpen,
   } = usePlan();
-  const [startingTour, setStartingTour] = useState(false);
   const { aiDialogOpen, closeAiDialog } = useAi();
   const activeSlot = plans[activePlanIndex];
   const activeParsedPlan = activeSlot?.parsedPlan ?? null;
@@ -444,20 +342,6 @@ function AppContent() {
   useEffect(() => {
     if (walkthroughOpen && !anyPlanParsed) setWalkthroughOpen(false);
   }, [walkthroughOpen, anyPlanParsed, setWalkthroughOpen]);
-  const beginWalkthrough = useCallback(async () => {
-    setStartingTour(true);
-    try {
-      await startWalkthrough();
-    } finally {
-      setStartingTour(false);
-    }
-  }, [startWalkthrough]);
-  const openRecent = useCallback(
-    (entry: RecentPlan) => {
-      void openRecentPlan(entry);
-    },
-    [openRecentPlan]
-  );
   const handleDroppedFiles = useCallback(
     (files: File[]) => {
       void loadFiles(files);
@@ -582,6 +466,7 @@ function AppContent() {
       <CommandPalette />
       <ShortcutsOverlay />
       <ShareResultDialog />
+      <FeatureGuideDialog />
       {draggingFiles && <DropOverlay />}
       <BundleAttachChooser
         pending={pendingBundleChoice}
@@ -671,141 +556,7 @@ function AppContent() {
         </div>
       )}
 
-      {!anyPlanParsed && (
-        <div className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-6xl px-6 py-12 lg:px-8 lg:py-16 text-slate-600 dark:text-slate-400">
-            <div className="grid gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
-              <div className="flex flex-col gap-8">
-                <div>
-                  <h2 className="text-2xl leading-tight font-medium text-slate-900 dark:text-slate-100">
-                    Paste an Oracle execution plan
-                  </h2>
-                  <p className="mt-3 max-w-md text-sm leading-6">
-                    See the operation tree, where the time and rows went, and where the optimizer guessed wrong
-                  </p>
-                </div>
-
-                <PrivacyBadge />
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => void beginWalkthrough()}
-                    disabled={startingTour}
-                    className={`${BTN_PRIMARY} h-9 px-4 text-sm`}
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 3v18M5 4h11l-2 4 2 4H5" />
-                    </svg>
-                    {startingTour ? 'Loading sample plan…' : 'Take the walkthrough'}
-                  </button>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">A guided tour on a sample plan</span>
-                </div>
-
-                <ol className="flex flex-col gap-3 text-sm">
-                  {[
-                    'Paste a plan above, or drop a file anywhere on this page',
-                    'Explore the interactive plan tree',
-                    'Click an operation for details and findings',
-                  ].map((step, index) => (
-                    <li key={step} className="flex items-baseline gap-3">
-                      <span className="w-5 shrink-0 font-mono text-xs text-slate-400 dark:text-slate-500 tabular-nums">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-                      <span className="text-slate-700 dark:text-slate-300">{step}</span>
-                    </li>
-                  ))}
-                </ol>
-
-                <p className="max-w-md text-xs leading-5 text-slate-500 dark:text-slate-400">
-                  Accepts{' '}
-                  {SUPPORTED_FORMATS.map((format, index) => (
-                    <span key={format.id}>
-                      {index > 0 && (index === SUPPORTED_FORMATS.length - 1 ? ' and ' : ', ')}
-                      <span title={format.hint} className="text-slate-700 dark:text-slate-300">{format.name}</span>
-                    </span>
-                  ))}
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-8">
-                {recentPlans.length > 0 && (
-                  <section aria-labelledby="recent-plans-heading">
-                    <h3
-                      id="recent-plans-heading"
-                      className="mb-3 text-sm font-medium text-slate-900 dark:text-slate-100"
-                    >
-                      Recent
-                    </h3>
-                    <RecentPlansList entries={recentPlans} onOpen={openRecent} onRemove={removeRecentPlan} />
-                  </section>
-                )}
-
-                {featuredExamples.length > 0 && (
-                  <section aria-labelledby="examples-heading">
-                    <div className="mb-3 flex items-baseline justify-between gap-4">
-                      <h3 id="examples-heading" className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                        Try an example
-                      </h3>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        More under Load example in the top bar
-                      </span>
-                    </div>
-                    <ExampleChipGrid samples={featuredExamples} onLoad={loadSample} />
-                  </section>
-                )}
-
-                <HowToGetAPlan />
-
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                  <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                    Or generate a link straight from the database
-                  </div>
-                  <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                    Skip copy and paste: <code className="font-mono">plan_to_url.sql</code> fetches the
-                    plan for a <code className="font-mono">sql_id</code>, gzip-compresses and encodes it
-                    inside the database, and prints a link that opens the plan here. Want the schema
-                    metadata too? <code className="font-mono">plan_to_json.sql</code> prints the plan and its
-                    metadata bundle as one JSON to paste in.
-                  </p>
-                  <div className="mt-3 flex items-center justify-between gap-3 flex-wrap">
-                    <code className="font-mono text-xs px-2 py-1 rounded-md bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800">
-                      SQL&gt; @plan_to_url.sql an05rsj1up1k5
-                    </code>
-                    <div className="flex items-center gap-4 whitespace-nowrap">
-                      <a
-                        href="https://github.com/davidbudac/ora-explain-plan-viz/blob/main/scripts/plan_to_url.sql"
-                        target="_blank"
-                        rel="noreferrer"
-                        className={`text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline rounded ${FOCUS_RING}`}
-                      >
-                        Get the script
-                      </a>
-                      <a
-                        href="https://github.com/davidbudac/ora-explain-plan-viz/blob/main/scripts/README.md#plan_to_urlsql"
-                        target="_blank"
-                        rel="noreferrer"
-                        className={`text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline rounded ${FOCUS_RING}`}
-                      >
-                        Read the docs
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-12 border-t border-slate-200 dark:border-slate-800 pt-6 flex flex-col gap-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
-              <p>Repeated DBMS_XPLAN sections with different plan hash values are imported as separate plan tabs.</p>
-              <p className="max-w-3xl">
-                Everything runs in your browser: plans are never uploaded. Your last session and recent plans are kept
-                only in this browser&apos;s local storage. The hosted copy at davidbudac.github.io counts anonymous page
-                views with GoatCounter and sends no plan data; self-hosted and downloaded copies load no analytics.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+      {!anyPlanParsed && <StartScreen />}
     </div>
   );
 }

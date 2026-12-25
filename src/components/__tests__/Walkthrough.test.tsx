@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalkthroughView } from '../Walkthrough';
-import { WALKTHROUGH_STEPS, type WalkthroughStep } from '../../lib/walkthrough';
+import { resolveWalkthroughSteps, type WalkthroughStep } from '../../lib/walkthrough';
 import { buttonByText, cleanup, click, press, render } from '../ui/__tests__/testUtils';
 
 const STEPS: WalkthroughStep[] = [
@@ -10,7 +10,13 @@ const STEPS: WalkthroughStep[] = [
   { id: 'c', title: 'Third', body: 'Body three', target: 'does-not-exist' },
 ];
 
-function Harness({ steps = STEPS, onClose }: { steps?: WalkthroughStep[]; onClose: () => void }) {
+interface HarnessProps {
+  steps?: WalkthroughStep[];
+  onClose: () => void;
+  onExplore?: () => void;
+}
+
+function Harness({ steps = STEPS, onClose, onExplore }: HarnessProps) {
   const [index, setIndex] = useState(0);
   return (
     <WalkthroughView
@@ -19,9 +25,22 @@ function Harness({ steps = STEPS, onClose }: { steps?: WalkthroughStep[]; onClos
       onNext={() => setIndex((i) => Math.min(i + 1, steps.length - 1))}
       onBack={() => setIndex((i) => Math.max(i - 1, 0))}
       onClose={onClose}
+      onExplore={onExplore}
     />
   );
 }
+
+/** An on-screen `data-tour` anchor (jsdom lays nothing out, so its rectangle is faked). */
+function anchorAt(name: string, left: number, top: number, width: number, height: number): HTMLElement {
+  const anchor = document.createElement('div');
+  anchor.setAttribute('data-tour', name);
+  anchor.getBoundingClientRect = () =>
+    ({ top, left, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  document.body.appendChild(anchor);
+  return anchor;
+}
+
+const blockers = () => Array.from(document.body.querySelectorAll<HTMLElement>('[data-walkthrough-blocker]'));
 
 const card = () => document.body.querySelector('[role="dialog"]') as HTMLElement;
 
@@ -101,15 +120,38 @@ describe('WalkthroughView', () => {
   });
 
   it('spotlights a target that is on screen', () => {
-    const anchor = document.createElement('div');
-    anchor.setAttribute('data-tour', 'thing');
-    anchor.getBoundingClientRect = () =>
-      ({ top: 100, left: 100, width: 120, height: 30, right: 220, bottom: 130, x: 100, y: 100, toJSON: () => ({}) }) as DOMRect;
-    document.body.appendChild(anchor);
+    const anchor = anchorAt('thing', 100, 100, 120, 30);
     render(<Harness onClose={() => {}} />);
     click(buttonByText('Next'));
     expect(document.body.querySelector('[data-walkthrough-spotlight]')).not.toBeNull();
     expect(card().getAttribute('data-placement')).not.toBe('center');
+    // The page underneath stays out of reach.
+    expect(blockers()).toHaveLength(1);
+    anchor.remove();
+  });
+
+  it('lets clicks through the spotlight of an interactive step, and nowhere else', () => {
+    const anchor = anchorAt('stage', 200, 100, 400, 300);
+    render(<Harness steps={[{ id: 'a', title: 'Play', body: 'Press it', target: 'stage', interactive: true }]} onClose={() => {}} />);
+    const covers = (x: number, y: number) =>
+      blockers().some((el) => {
+        const [top, left, width, height] = [el.style.top, el.style.left, el.style.width, el.style.height].map(parseFloat);
+        return x >= left && x < left + width && y >= top && y < top + height;
+      });
+    expect(covers(400, 250)).toBe(false);
+    for (const [x, y] of [[50, 250], [800, 250], [400, 20], [400, 600]]) expect(covers(x, y)).toBe(true);
+    expect(card().getAttribute('aria-modal')).toBe('false');
+    anchor.remove();
+  });
+
+  it('offers the feature guide on the last card only', () => {
+    const onExplore = vi.fn();
+    render(<Harness onClose={() => {}} onExplore={onExplore} />);
+    expect(() => buttonByText('See everything it can do')).toThrow();
+    click(buttonByText('Next'));
+    click(buttonByText('Next'));
+    click(buttonByText('See everything it can do'));
+    expect(onExplore).toHaveBeenCalledTimes(1);
   });
 
   it('restores focus to the previously focused element when it closes', () => {
@@ -123,9 +165,10 @@ describe('WalkthroughView', () => {
   });
 
   it('walks the real step list end to end', () => {
-    render(<Harness steps={WALKTHROUGH_STEPS} onClose={() => {}} />);
-    for (let i = 0; i < WALKTHROUGH_STEPS.length - 1; i += 1) click(buttonByText('Next'));
-    expect(card().textContent).toContain(`Step ${WALKTHROUGH_STEPS.length} of ${WALKTHROUGH_STEPS.length}`);
+    const steps = resolveWalkthroughSteps({ plan: null, report: null, hasMetadata: true, isTourSample: true });
+    render(<Harness steps={steps} onClose={() => {}} />);
+    for (let i = 0; i < steps.length - 1; i += 1) click(buttonByText('Next'));
+    expect(card().textContent).toContain(`Step ${steps.length} of ${steps.length}`);
     expect(buttonByText('Finish')).toBeTruthy();
   });
 });
