@@ -46,13 +46,24 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: npm ci
 
+      - name: Restore lint and TypeScript caches
+        if: steps.scope.outputs.docs_only != 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            node_modules/.tmp/eslintcache
+            node_modules/.tmp/*.tsbuildinfo
+          key: checks-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig*.json', 'evals/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            checks-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig*.json', 'evals/tsconfig.json') }}-
+
       - name: Lint
         if: steps.scope.outputs.docs_only != 'true'
-        run: npm run lint
+        run: npm run lint -- --cache --cache-strategy content --cache-location node_modules/.tmp/eslintcache
 
       - name: Type check
         if: steps.scope.outputs.docs_only != 'true'
-        run: npm run typecheck
+        run: npm run typecheck -- --incremental
 
       - name: Test
         if: steps.scope.outputs.docs_only != 'true'
