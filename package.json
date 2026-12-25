@@ -16,7 +16,7 @@
     "typecheck": "tsc -b tsconfig.json tsconfig.test.json evals/tsconfig.json",
     "build:core": "node packages/ora-plan-core/scripts/build.mjs",
     "pretest": "npm run build:core",
-    "test": "vitest run --environment jsdom",
+    "test": "vitest run",
     "eval:repro": "tsx evals/run.ts",
     "eval:analyze": "tsx evals/analyze.ts",
     "preview": "vite preview",

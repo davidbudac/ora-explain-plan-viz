@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadSettings, saveSettings } from '../settings';
 import { DENSITY_PRESETS, matchDensityPreset } from '../density';

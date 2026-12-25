@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { implicitConversionRule } from '../rules/implicitConversion';
 import { DEFAULT_THRESHOLDS } from '../config';

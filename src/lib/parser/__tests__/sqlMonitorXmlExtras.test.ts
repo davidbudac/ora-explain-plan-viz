@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
@@ -26,6 +27,16 @@ function toDoc(xml: string): Document {
 const xmlExamples = readdirSync(EXAMPLES).filter(
   (f) => f.includes('sql_monitor') && f.endsWith('.txt') && readExample(f).includes('<sql_monitor_report'),
 );
+
+// These assertions only read the captures. Parse each report once per suite.
+const plans = new Map<string, ReturnType<typeof sqlMonitorXmlParser.parse>>();
+function examplePlan(file: string) {
+  const cached = plans.get(file);
+  if (cached) return cached;
+  const plan = sqlMonitorXmlParser.parse(readExample(file));
+  plans.set(file, plan);
+  return plan;
+}
 
 /** Hand-written (not a capture): a minimal report with an adaptive plan and an aliased scan. */
 const ADAPTIVE_XML = `<?xml version="1.0"?>
@@ -100,6 +111,19 @@ const SKEWED_XML = `<?xml version="1.0"?>
   </parallel_info>
 </sql_monitor_report></report>`;
 
+describe('live SQL Monitor reports', () => {
+  it('preserves the ORDERS cardinality misestimate', () => {
+    const plan = examplePlan('22-sql_monitor-Cardinality Trap (NL).txt');
+    const orders = plan.allNodes.find((n) => n.operation === 'TABLE ACCESS FULL' && n.objectName === 'ORDERS');
+    expect(orders).toMatchObject({ rows: 32, actualRows: 20000 });
+  });
+
+  it('recognises a recursive WITH pump', () => {
+    const plan = examplePlan('24-sql_monitor-Recursive BOM.txt');
+    expect(plan.allNodes.some((n) => n.operation.includes('RECURSIVE WITH PUMP'))).toBe(true);
+  });
+});
+
 describe('adaptive plans (skp="1")', () => {
   const plan = sqlMonitorXmlParser.parse(ADAPTIVE_XML);
 
@@ -120,9 +144,11 @@ describe('adaptive plans (skp="1")', () => {
     expect(plan.maxRows).toBe(10);
   });
 
-  it('never sets inactive on the bundled captures (none contains skp="1")', () => {
+  it('reads actual rows and keeps all operations active in the bundled captures', () => {
     for (const file of xmlExamples) {
-      const parsed = sqlMonitorXmlParser.parse(readExample(file));
+      const parsed = examplePlan(file);
+      expect(parsed.hasActualStats, file).toBe(true);
+      expect(parsed.allNodes.some((n) => n.actualRows != null), file).toBe(true);
       expect(parsed.allNodes.some((n) => n.inactive), file).toBe(false);
     }
   });
@@ -144,7 +170,7 @@ describe('alias normalisation', () => {
   it('leaves no quoted alias in any bundled XML capture', () => {
     let seen = 0;
     for (const file of xmlExamples) {
-      for (const node of sqlMonitorXmlParser.parse(readExample(file)).allNodes) {
+      for (const node of examplePlan(file).allNodes) {
         if (node.objectAlias === undefined) continue;
         seen++;
         expect(node.objectAlias, file).not.toContain('"');
@@ -157,7 +183,7 @@ describe('alias normalisation', () => {
 
 describe('<info> entries', () => {
   it('collects raw info types into planInfo (real capture)', () => {
-    const plan = sqlMonitorXmlParser.parse(readExample(PARALLEL_EXAMPLE));
+    const plan = examplePlan(PARALLEL_EXAMPLE);
     expect(plan.planInfo).toMatchObject({
       dop: '4',
       dop_reason: 'hint',
@@ -172,14 +198,14 @@ describe('<info> entries', () => {
   });
 
   it('builds a Note-style line for dop + dop_reason without setting flags (real capture)', () => {
-    const plan = sqlMonitorXmlParser.parse(readExample(PARALLEL_EXAMPLE));
+    const plan = examplePlan(PARALLEL_EXAMPLE);
     expect(plan.notes?.rawLines).toEqual(['Degree of Parallelism is 4 because of hint']);
     expect(plan.notes?.dynamicSampling).toBeUndefined();
   });
 
   it('yields planInfo for every bundled capture; the only Note lines are the DOP ones', () => {
     for (const file of xmlExamples) {
-      const plan = sqlMonitorXmlParser.parse(readExample(file));
+      const plan = examplePlan(file);
       expect(plan.planInfo?.db_version, file).toBe('19.0.0.0');
       // No capture carries adaptive_plan / dynamic_sampling / profile / baseline infos
       expect(plan.notes?.adaptivePlan, file).toBeUndefined();
@@ -219,7 +245,7 @@ describe('<info> entries', () => {
 
 describe('outline hints', () => {
   it('reads the hints verbatim and in order (real capture)', () => {
-    const plan = sqlMonitorXmlParser.parse(readExample(PARALLEL_EXAMPLE));
+    const plan = examplePlan(PARALLEL_EXAMPLE);
     const hints = plan.outlineHints!;
     expect(hints).toHaveLength(24);
     expect(hints[0]).toBe('IGNORE_OPTIM_EMBEDDED_HINTS');
@@ -230,7 +256,7 @@ describe('outline hints', () => {
 
   it('is present on every bundled capture', () => {
     for (const file of xmlExamples) {
-      const hints = sqlMonitorXmlParser.parse(readExample(file)).outlineHints;
+      const hints = examplePlan(file).outlineHints;
       expect(hints?.length, file).toBeGreaterThan(0);
       expect(hints![0], file).toBe('IGNORE_OPTIM_EMBEDDED_HINTS');
     }
@@ -247,7 +273,7 @@ describe('outline hints', () => {
 
 describe('parallel servers', () => {
   it('parses the PX sessions of the real parallel capture', () => {
-    const plan = sqlMonitorXmlParser.parse(readExample(PARALLEL_EXAMPLE));
+    const plan = examplePlan(PARALLEL_EXAMPLE);
     const meta = plan.monitorMetadata!;
     const servers = meta.parallelServers!;
 
@@ -286,7 +312,7 @@ describe('parallel servers', () => {
   });
 
   it('computes skew per server set for the real capture', () => {
-    const servers = sqlMonitorXmlParser.parse(readExample(PARALLEL_EXAMPLE)).monitorMetadata!
+    const servers = examplePlan(PARALLEL_EXAMPLE).monitorMetadata!
       .parallelServers!;
     const skew = pxSkew(servers);
     expect(skew.map((s) => s.set)).toEqual([1, 2]);
@@ -307,7 +333,7 @@ describe('parallel servers', () => {
 
   it('no other bundled capture is parallel', () => {
     for (const file of xmlExamples.filter((f) => f !== PARALLEL_EXAMPLE)) {
-      expect(sqlMonitorXmlParser.parse(readExample(file)).monitorMetadata?.parallelServers, file)
+      expect(examplePlan(file).monitorMetadata?.parallelServers, file)
         .toBeUndefined();
     }
   });

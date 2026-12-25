@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { SAMPLE_PLANS } from '../../../examples';
 import { parsePlan } from '../../parser';
@@ -29,9 +30,7 @@ const TRACKED = new Set([
   'hints-overridden',
 ]);
 
-function trackedFindings(name: string): string[] {
-  const sample = SAMPLE_PLANS.find((s) => s.name === name);
-  if (!sample) throw new Error(`example ${name} not found`);
+function trackedFindings(sample: (typeof SAMPLE_PLANS)[number]): string[] {
   const plan = parsePlan(sample.data);
   const bundle = sample.metadata ? parseBundle(sample.metadata) : null;
   return runAdvisor(plan, bundle).findings
@@ -40,18 +39,8 @@ function trackedFindings(name: string): string[] {
 }
 
 describe('advisor findings on the bundled examples', () => {
-  it('keeps the new rules quiet on examples where they do not apply', () => {
-    // Only these rules are new; nothing in the bundled examples is a per-row subquery, a discarded-index
-    // read, a buffer hog, a wrapped indexed column an oversized build side or a skewed PX server set (example 27's four servers per set are within ~1.3x).
-    const NEW = ['per-row-reexecution', 'index-rows-discarded', 'buffer-gets-per-row', 'function-on-indexed-column', 'hash-join-build-side', 'px-skew'];
-    for (const sample of SAMPLE_PLANS) {
-      const hits = trackedFindings(sample.name).filter((f) => NEW.some((id) => f.includes(`:${id}@`)));
-      expect(hits, sample.name).toEqual([]);
-    }
-  });
-
   it('matches the per-example finding list', () => {
-    const actual = Object.fromEntries(SAMPLE_PLANS.map((s) => [s.name, trackedFindings(s.name)]));
+    const actual = Object.fromEntries(SAMPLE_PLANS.map((s) => [s.name, trackedFindings(s)]));
     expect(actual).toMatchSnapshot();
   });
 });

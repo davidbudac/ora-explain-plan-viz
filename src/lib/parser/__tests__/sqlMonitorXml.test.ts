@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { sqlMonitorXmlParser } from '../sqlMonitorParser';
 import { readFileSync } from 'fs';

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_PLANS } from '../../examples';
 import { buildCinemaBeats, buildCinemaFinale, describeMisestimate, explainOperation, MAX_STEP_BEATS, workDoneAt } from '../cinema';

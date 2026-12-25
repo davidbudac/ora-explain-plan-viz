@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { openPlanFilePicker, isOpenFileShortcut, PLAN_FILE_ACCEPT } from '../filePicker';
 
